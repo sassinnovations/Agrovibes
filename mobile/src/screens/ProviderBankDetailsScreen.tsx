@@ -148,7 +148,7 @@ export function ProviderBankDetailsScreen() {
           ifsc: ifscCode,
           bankVerified: true
         });
-        if (payouts) navigation.navigate("ProviderPayouts");
+        if (payouts) navigation.navigate("ProviderMain", { screen: "Overview" });
       }
     } catch (error) {
       setBankVerified(false);
@@ -199,7 +199,7 @@ export function ProviderBankDetailsScreen() {
       ifsc: ifscCode
     });
     if (route.params?.purpose === "payouts") {
-      navigation.navigate("ProviderPayouts");
+      navigation.navigate("ProviderMain", { screen: "Overview" });
       return;
     }
     navigation.navigate("ProviderVerification", { track, registrationType });

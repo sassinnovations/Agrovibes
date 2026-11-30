@@ -33,9 +33,8 @@ export function ProviderOverviewPage() {
 
   const approved = status === "approved";
   const bankReady = Boolean(savedBank?.accountNumber);
-  const payoutReady = Boolean(savedBank?.razorpayAccountId);
-  const bookingsOn = approved && bankReady && payoutReady && approvedListings > 0;
-  const canAddBank = approved && !payoutReady;
+  const bookingsOn = approved && bankReady && approvedListings > 0;
+  const canAddBank = approved && !bankReady;
 
   const steps = [
     {
@@ -50,12 +49,12 @@ export function ProviderOverviewPage() {
     },
     {
       title: "Add Bank Account (One Time)",
-      detail: payoutReady ? "Bank verified and Razorpay account linked." : bankReady ? "Bank verified. Razorpay onboarding is still open." : "Verify bank details and complete Razorpay onboarding",
-      done: payoutReady
+      detail: bankReady ? "Bank account verified." : "Account number, IFSC, and account holder name.",
+      done: bankReady
     },
     {
       title: "Online Bookings Enabled",
-      detail: bookingsOn ? "For approved equipment with availability" : "For approved equipment, after the bank and Razorpay checks succeed",
+      detail: bookingsOn ? "For approved equipment with availability" : "For approved equipment, after the bank account is saved",
       done: bookingsOn
     }
   ];
@@ -64,7 +63,7 @@ export function ProviderOverviewPage() {
     <section className="provider-flow">
       {steps.map((step, index) => {
         const openBank = canAddBank && step.title.startsWith("Add Bank Account");
-        const bankTo = bankReady ? "/provider/razorpay" : "/provider/bank";
+        const bankTo = "/provider/bank";
         return (
           <div key={step.title}>
             {openBank ? (

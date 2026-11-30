@@ -53,7 +53,6 @@ export function ProviderOverviewScreen() {
   const businessReady = draft?.registrationType !== "business" || Boolean(draft?.panMatched || draft?.gstNumber);
   const approved = status === "approved";
   const bankReady = Boolean(draft?.bankVerified);
-  const payoutReady = Boolean(draft?.razorpayAccountId);
 
   const openRegistration = () => {
     if (!draft?.phoneOtpVerified) {
@@ -77,7 +76,7 @@ export function ProviderOverviewScreen() {
     navigation.navigate("ProviderVerification", { track: draft.track, registrationType: draft.registrationType });
   };
 
-  const bookingsOn = approved && bankReady && payoutReady && approvedEquipment > 0;
+  const bookingsOn = approved && bankReady && approvedEquipment > 0;
   const steps: Step[] = [
     {
       title: "Provider Registration",
@@ -93,13 +92,13 @@ export function ProviderOverviewScreen() {
     },
     {
       title: "Add Bank Account (One Time)",
-      detail: payoutReady ? "Bank verified and Razorpay account linked." : "Account number, IFSC, and account holder name.",
-      done: payoutReady,
-      action: !approved ? undefined : !bankReady ? () => navigation.navigate("ProviderBankDetails", { purpose: "payouts" }) : !payoutReady ? () => navigation.navigate("ProviderPayouts") : undefined
+      detail: bankReady ? "Bank account verified." : "Account number, IFSC, and account holder name.",
+      done: bankReady,
+      action: !approved || bankReady ? undefined : () => navigation.navigate("ProviderBankDetails", { purpose: "payouts" })
     },
     {
       title: "Online Bookings Enabled",
-      detail: bookingsOn ? "Approved equipment can be booked online." : "Turns on after the bank, Razorpay, and equipment approval succeed.",
+      detail: bookingsOn ? "Approved equipment can be booked online." : "Turns on after the bank account is saved and equipment is approved.",
       done: bookingsOn
     }
   ];

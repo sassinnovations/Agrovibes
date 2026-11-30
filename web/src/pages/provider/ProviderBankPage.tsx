@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { fetchProviderKycStatus, verifyProviderBankAccount } from "../../api/providerKyc";
 import { readProviderDraft } from "./providerDraft";
@@ -35,8 +35,6 @@ export function writeSavedBank(bank: SavedBank) {
 export function ProviderBankPage() {
   const { token } = useAuth();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const editing = params.get("edit") === "1";
   const [savedBank, setSavedBank] = useState<SavedBank | null>(() => readSavedBank());
   const [approved, setApproved] = useState(false);
   const [ready, setReady] = useState(false);
@@ -49,11 +47,6 @@ export function ProviderBankPage() {
   const [ifscDetails, setIfscDetails] = useState(true);
   const [bankName, setBankName] = useState("");
   const [bankBranch, setBankBranch] = useState("");
-
-  useEffect(() => {
-    if (!savedBank || editing || savedBank.razorpayAccountId) return;
-    navigate("/provider/razorpay", { replace: true });
-  }, [editing, navigate, savedBank]);
 
   useEffect(() => {
     if (!token) return;
@@ -133,7 +126,7 @@ export function ProviderBankPage() {
       };
       writeSavedBank(next);
       setSavedBank(next);
-      navigate("/provider/razorpay");
+      navigate("/provider");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not verify the bank account.");
     } finally {
