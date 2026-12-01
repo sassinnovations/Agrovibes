@@ -1076,13 +1076,27 @@ export async function submitRentalBooking(
 export async function updateProviderListing(
   token: string,
   listingId: string | number,
-  payload: { imageUrl?: string; dailyRate?: string | number; rateUnit?: string }
+  payload: { imageUrl?: string; dailyRate?: string | number; rateUnit?: string; title?: string }
 ) {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/listings/${listingId}`, token, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  })) as { listing: { id: number; imageUrl?: string | null; dailyRate?: number | string | null; rateUnit?: string | null } };
+  })) as { listing: { id: number; title?: string; imageUrl?: string | null; dailyRate?: number | string | null; rateUnit?: string | null } };
+}
+
+export async function deleteProviderListing(token: string, listingId: string | number) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/listings/${listingId}`, token, {
+    method: "DELETE"
+  })) as { deleted: boolean; id: number };
+}
+
+export async function decideProviderBooking(token: string, bookingId: string | number, status: "approved" | "rejected") {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/bookings/${bookingId}`, token, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status })
+  })) as { booking: { id: number; status: string } };
 }
 
 export async function submitProviderListing(

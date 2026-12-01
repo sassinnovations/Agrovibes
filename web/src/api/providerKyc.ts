@@ -157,6 +157,28 @@ export async function fetchProviderBookings(token: string) {
   };
 }
 
+export async function updateProviderListing(token: string, listingId: number, payload: { title?: string; dailyRate?: string | number }) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/listings/${listingId}`, token, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  })) as { listing: ProviderListing };
+}
+
+export async function deleteProviderListing(token: string, listingId: number) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/listings/${listingId}`, token, {
+    method: "DELETE"
+  })) as { deleted: boolean; id: number };
+}
+
+export async function decideProviderBooking(token: string, bookingId: number, status: "approved" | "rejected") {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/bookings/${bookingId}`, token, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status })
+  })) as { booking: { id: number; status: string } };
+}
+
 export async function sendProviderPhoneOtp(token: string, payload: { phone: string }) {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/auth/phone/send-otp`, token, {
     method: "POST",

@@ -12062,7 +12062,12 @@ router.patch("/v1/provider/listings/:id", authRequired, async (req, res) => {
     const imageUrl = listingImageUrl(req.body?.imageUrl);
     const dailyRate = listingMoney(req.body?.dailyRate);
     const rateUnit = String(req.body?.rateUnit || "").trim().slice(0, 40) || null;
-    if (!imageUrl && !dailyRate && !rateUnit) {
+    const title = req.body?.title == null ? null : String(req.body.title).trim().slice(0, 160);
+    if (title != null && title.length < 2) {
+      res.status(400).json({ message: "Enter the listing name." });
+      return;
+    }
+    if (!imageUrl && !dailyRate && !rateUnit && !title) {
       res.status(400).json({ message: "Nothing to update" });
       return;
     }
@@ -12073,11 +12078,12 @@ router.patch("/v1/provider/listings/:id", authRequired, async (req, res) => {
       SET
         image_url = COALESCE($3, image_url),
         daily_rate = COALESCE($4, daily_rate),
-        rate_unit = COALESCE($5, rate_unit)
+        rate_unit = COALESCE($5, rate_unit),
+        title = COALESCE($6, title)
       WHERE id = $1 AND user_id = $2
-      RETURNING id, image_url AS "imageUrl", daily_rate AS "dailyRate", rate_unit AS "rateUnit"
+      RETURNING id, title, image_url AS "imageUrl", daily_rate AS "dailyRate", rate_unit AS "rateUnit"
       `,
-      [listingId, userId, imageUrl, dailyRate, rateUnit]
+      [listingId, userId, imageUrl, dailyRate, rateUnit, title]
     );
     if (!updated.rows[0]) {
       res.status(404).json({ message: "Listing not found" });
@@ -12110,6 +12116,30 @@ router.get("/v1/provider/listings", authRequired, async (req, res) => {
     res.json({ listings: result.rows });
   } catch (error) {
     res.status(500).json({ message: "Failed to load listings", error: error?.message || String(error) });
+  }
+});
+
+router.delete("/v1/provider/listings/:id", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const listingId = Number(req.params.id);
+    if (!Number.isFinite(userId) || userId <= 0 || !Number.isFinite(listingId) || listingId <= 0) {
+      res.status(400).json({ message: "Invalid listing" });
+      return;
+    }
+    await ensureProviderListingsTable();
+    const removed = await query(
+      `DELETE FROM provider_listings WHERE id = $1 AND user_id = $2 RETURNING id`,
+      [listingId, userId]
+    );
+    if (!removed.rows[0]) {
+      res.status(404).json({ message: "Listing not found" });
+      return;
+    }
+    await cacheDel(MARKETPLACE_LISTINGS_CACHE_KEY);
+    res.json({ deleted: true, id: listingId });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to delete listing", error: error?.message || String(error) });
   }
 });
 
@@ -12277,6 +12307,52 @@ router.get("/v1/provider/bookings", authRequired, async (req, res) => {
     res.json({ bookings: result.rows });
   } catch (error) {
     res.status(500).json({ message: "Failed to load bookings", error: error?.message || String(error) });
+  }
+});
+
+router.patch("/v1/provider/bookings/:id", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const bookingId = Number(req.params.id);
+    const status = String(req.body?.status || "").trim().toLowerCase();
+    if (!Number.isFinite(userId) || userId <= 0 || !Number.isFinite(bookingId) || bookingId <= 0) {
+      res.status(400).json({ message: "Invalid booking" });
+      return;
+    }
+    if (status !== "approved" && status !== "rejected") {
+      res.status(400).json({ message: "Choose approve or reject." });
+      return;
+    }
+    await ensureProviderListingsTable();
+    await ensureRentalBookingsTable();
+    const updated = await query(
+      `
+      UPDATE rental_bookings b
+      SET status = $3
+      WHERE b.id = $1
+        AND EXISTS (
+          SELECT 1
+          FROM provider_listings l
+          WHERE l.user_id = $2
+            AND (
+              NULLIF(b.listing_id, '') = l.id::text
+              OR (
+                COALESCE(NULLIF(b.listing_id, ''), '') = ''
+                AND lower(b.title) = lower(l.title)
+              )
+            )
+        )
+      RETURNING b.id, b.status
+      `,
+      [bookingId, userId, status]
+    );
+    if (!updated.rows[0]) {
+      res.status(404).json({ message: "Booking not found" });
+      return;
+    }
+    res.json({ booking: updated.rows[0] });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to update booking", error: error?.message || String(error) });
   }
 });
 

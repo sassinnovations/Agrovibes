@@ -1,23 +1,26 @@
 import React, { useCallback, useState } from "react";
 import {
+  Alert,
   Image,
   ImageSourcePropType,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { useFocusEffect } from "@react-navigation/native";
 import { ProviderChromeHeader } from "./ProviderChrome";
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED } from "../../../theme/appColors";
 import { useAuth } from "../../../auth/AuthContext";
-import { fetchProviderBookings } from "../../../services/api";
+import { fetchProviderBookings, decideProviderBooking, deleteProviderListing, updateProviderListing } from "../../../services/api";
 import {
   getProviderBookings,
   getProviderListings,
+  patchLocalListing,
+  removeProviderListing,
   uploadLocalListings,
   type ProviderListingRecord
 } from "../../../services/providerWorkflow";
@@ -103,6 +106,8 @@ type Listing = {
   equipmentDetails: string[];
   conditions: string[];
   pricing: string[];
+  dailyRate?: number;
+  rateUnit?: string;
 };
 
 type Booking = {
@@ -264,17 +269,50 @@ function DetailSection({ title, items }: { title: string; items: readonly string
   );
 }
 
-function InventoryListingCard({ listing }: { listing: Listing }) {
-  const navigation = useNavigation<NativeStackNavigationProp<any>>();
+function InventoryListingCard({
+  listing,
+  onDelete,
+  onSave
+}: {
+  listing: Listing;
+  onDelete: (id: string) => Promise<void>;
+  onSave: (id: string, title: string, dailyRate: string) => Promise<void>;
+}) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(listing.title);
+  const [rate, setRate] = useState(listing.dailyRate ? String(listing.dailyRate) : "");
+  const [busy, setBusy] = useState(false);
 
-  const onEditListing = () => {
-    const parent = navigation.getParent();
-    if (parent) {
-      parent.navigate("ProviderNewListing");
+  const save = async () => {
+    if (title.trim().length < 2) {
+      Alert.alert("Listing name", "Enter a listing name.");
       return;
     }
-    navigation.navigate("ProviderNewListing");
+    setBusy(true);
+    try {
+      await onSave(listing.id, title.trim(), rate.trim());
+      setEditing(false);
+    } catch (error) {
+      Alert.alert("Could not save listing", error instanceof Error ? error.message : "The listing was not updated.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = () => {
+    Alert.alert("Delete listing", `Remove ${listing.title}?`, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => {
+          void onDelete(listing.id).catch((error) => {
+            Alert.alert("Could not delete listing", error instanceof Error ? error.message : "The listing was not removed.");
+          });
+        }
+      }
+    ]);
   };
 
   return (
@@ -314,19 +352,62 @@ function InventoryListingCard({ listing }: { listing: Listing }) {
         <Ionicons name={detailsOpen ? "chevron-up" : "chevron-down"} size={16} color={APP_LIME} />
       </Pressable>
 
-      <View style={styles.cardActions}>
-        <Pressable style={styles.deleteBtn}>
-          <Text style={styles.deleteBtnText}>Delete</Text>
-        </Pressable>
-        <Pressable style={styles.editBtn} onPress={onEditListing}>
-          <Text style={styles.editBtnText}>Edit Listing</Text>
-        </Pressable>
-      </View>
+      {editing ? (
+        <View style={styles.editBox}>
+          <TextInput style={styles.editInput} value={title} onChangeText={setTitle} placeholder="Listing name" placeholderTextColor={APP_TEXT_MUTED} />
+          <TextInput
+            style={styles.editInput}
+            value={rate}
+            onChangeText={setRate}
+            placeholder="Rate"
+            placeholderTextColor={APP_TEXT_MUTED}
+            keyboardType="decimal-pad"
+          />
+          <View style={styles.cardActions}>
+            <Pressable style={styles.deleteBtn} onPress={() => setEditing(false)} disabled={busy}>
+              <Text style={styles.deleteBtnText}>Cancel</Text>
+            </Pressable>
+            <Pressable style={styles.editBtn} onPress={() => void save()} disabled={busy}>
+              <Text style={styles.editBtnText}>{busy ? "Saving…" : "Save"}</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.cardActions}>
+          <Pressable style={styles.deleteBtn} onPress={remove}>
+            <Text style={styles.deleteBtnText}>Delete</Text>
+          </Pressable>
+          <Pressable style={styles.editBtn} onPress={() => setEditing(true)}>
+            <Text style={styles.editBtnText}>Edit Listing</Text>
+          </Pressable>
+        </View>
+      )}
     </View>
   );
 }
 
-function BookingCard({ booking }: { booking: Booking }) {
+function BookingCard({
+  booking,
+  onDecide
+}: {
+  booking: Booking;
+  onDecide: (id: string, status: "approved" | "rejected") => Promise<void>;
+}) {
+  const pending = booking.status === "Pending";
+  const decide = (status: "approved" | "rejected") => {
+    Alert.alert(status === "approved" ? "Approve booking" : "Reject booking", booking.title, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: status === "approved" ? "Approve" : "Reject",
+        style: status === "approved" ? "default" : "destructive",
+        onPress: () => {
+          void onDecide(booking.id, status).catch((error) => {
+            Alert.alert("Could not update booking", error instanceof Error ? error.message : "The booking was not updated.");
+          });
+        }
+      }
+    ]);
+  };
   return (
     <View style={styles.card}>
       <View style={styles.cardHero}>
@@ -366,12 +447,18 @@ function BookingCard({ booking }: { booking: Booking }) {
       </View>
 
       <View style={styles.cardActions}>
-        <Pressable style={styles.deleteBtn}>
-          <Text style={styles.deleteBtnText}>Reject</Text>
-        </Pressable>
-        <Pressable style={styles.editBtn}>
-          <Text style={styles.editBtnText}>Approve</Text>
-        </Pressable>
+        {pending ? (
+          <>
+            <Pressable style={styles.deleteBtn} onPress={() => decide("rejected")}>
+              <Text style={styles.deleteBtnText}>Reject</Text>
+            </Pressable>
+            <Pressable style={styles.editBtn} onPress={() => decide("approved")}>
+              <Text style={styles.editBtnText}>Approve</Text>
+            </Pressable>
+          </>
+        ) : (
+          <Text style={styles.cardDesc}>{booking.status}</Text>
+        )}
       </View>
     </View>
   );
@@ -436,11 +523,21 @@ function toInventoryListing(row: ProviderListingRecord): Listing {
     expandedIntro: `${row.title} · ${row.channel}`,
     equipmentDetails: [`Category: ${row.category}`, `Channel: ${row.channel}`],
     conditions: [],
-    pricing: [moneyLabel(row.dailyRate, row.rateUnit), `Status: ${status}`]
+    pricing: [moneyLabel(row.dailyRate, row.rateUnit), `Status: ${status}`],
+    dailyRate: row.dailyRate,
+    rateUnit: row.rateUnit
   };
 }
 
-function InventoryTab({ listings }: { listings: Listing[] }) {
+function InventoryTab({
+  listings,
+  onDelete,
+  onSave
+}: {
+  listings: Listing[];
+  onDelete: (id: string) => Promise<void>;
+  onSave: (id: string, title: string, dailyRate: string) => Promise<void>;
+}) {
   const [filters, setFilters] = useState<InventoryFilters>({
     listingType: "All",
     status: "All",
@@ -470,13 +567,21 @@ function InventoryTab({ listings }: { listings: Listing[] }) {
       {visibleListings.length === 0 ? (
         <Text style={styles.placeholderSub}>Your rental listings will appear here after you publish one.</Text>
       ) : (
-        visibleListings.map((listing) => <InventoryListingCard key={listing.id} listing={listing} />)
+        visibleListings.map((listing) => (
+          <InventoryListingCard key={listing.id} listing={listing} onDelete={onDelete} onSave={onSave} />
+        ))
       )}
     </ScrollView>
   );
 }
 
-function BookingsTab({ bookings }: { bookings: Booking[] }) {
+function BookingsTab({
+  bookings,
+  onDecide
+}: {
+  bookings: Booking[];
+  onDecide: (id: string, status: "approved" | "rejected") => Promise<void>;
+}) {
   const [filters, setFilters] = useState<BookingFilters>({
     bookingType: "All",
     status: "All",
@@ -506,7 +611,7 @@ function BookingsTab({ bookings }: { bookings: Booking[] }) {
       {visibleBookings.length === 0 ? (
         <Text style={styles.placeholderSub}>Customer bookings will appear here.</Text>
       ) : (
-        visibleBookings.map((booking) => <BookingCard key={booking.id} booking={booking} />)
+        visibleBookings.map((booking) => <BookingCard key={booking.id} booking={booking} onDecide={onDecide} />)
       )}
     </ScrollView>
   );
@@ -624,6 +729,36 @@ export function ProviderRentalScreen() {
     }
   }, [token]);
 
+  const deleteListing = async (id: string) => {
+    if (/^\d+$/.test(id)) {
+      if (!token) throw new Error("Sign in again, then delete the listing.");
+      await deleteProviderListing(token, id);
+    }
+    await removeProviderListing(id);
+    await load();
+  };
+
+  const saveListing = async (id: string, title: string, dailyRate: string) => {
+    const amount = Number(dailyRate.replace(/[^0-9.]/g, ""));
+    if (/^\d+$/.test(id)) {
+      if (!token) throw new Error("Sign in again, then save the listing.");
+      await updateProviderListing(token, id, {
+        title,
+        dailyRate: Number.isFinite(amount) && amount > 0 ? amount : undefined
+      });
+    }
+    await patchLocalListing(id, { title, dailyRate: Number.isFinite(amount) ? amount : undefined });
+    await load();
+  };
+
+  const decideBooking = async (id: string, status: "approved" | "rejected") => {
+    if (!/^\d+$/.test(id)) throw new Error("This booking is only saved on the phone.");
+    if (!token) throw new Error("Sign in again, then update the booking.");
+    await decideProviderBooking(token, id, status);
+    const label = bookingStatusLabel(status);
+    setLiveBookings((rows) => rows.map((row) => (row.id === id ? { ...row, status: label, badge: label } : row)));
+  };
+
   useFocusEffect(
     useCallback(() => {
       void load();
@@ -638,8 +773,8 @@ export function ProviderRentalScreen() {
       </Pressable>
       <RentalTabBar active={activeTab} onChange={setActiveTab} />
 
-      {activeTab === "inventory" ? <InventoryTab listings={inventory} /> : null}
-      {activeTab === "bookings" ? <BookingsTab bookings={liveBookings} /> : null}
+      {activeTab === "inventory" ? <InventoryTab listings={inventory} onDelete={deleteListing} onSave={saveListing} /> : null}
+      {activeTab === "bookings" ? <BookingsTab bookings={liveBookings} onDecide={decideBooking} /> : null}
       {activeTab === "payments" ? <PaymentsTab bookings={liveBookings} /> : null}
       {activeTab === "reports" ? (
         <RentalPlaceholderTab title="Reports" subtitle="Performance and rental reports will appear here." />
@@ -932,6 +1067,14 @@ const styles = StyleSheet.create({
   cardActions: {
     flexDirection: "row",
     gap: 10
+  },
+  editBox: { marginTop: 12, gap: 8 },
+  editInput: {
+    backgroundColor: "#2b2c2e",
+    color: APP_TEXT,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10
   },
   deleteBtn: {
     flex: 0.42,

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../../auth/AuthContext";
 import {
+  decideProviderBooking,
+  deleteProviderListing,
   fetchProviderBookings,
   fetchProviderKycStatus,
   fetchProviderListings,
+  updateProviderListing,
   type ProviderBooking,
   type ProviderListing
 } from "../../api/providerKyc";
@@ -20,6 +23,10 @@ export function ProviderRentalPage() {
   const [bookings, setBookings] = useState<ProviderBooking[]>([]);
   const [status, setStatus] = useState("not_submitted");
   const [error, setError] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editRate, setEditRate] = useState("");
+  const [busyId, setBusyId] = useState<number | null>(null);
   const pageRef = useRef<HTMLElement>(null);
 
   const load = async () => {
@@ -40,6 +47,46 @@ export function ProviderRentalPage() {
   };
 
   const pull = usePullToRefresh(pageRef, load);
+
+  const removeListing = async (id: number) => {
+    if (!token || !window.confirm("Delete this listing?")) return;
+    setBusyId(id);
+    try {
+      await deleteProviderListing(token, id);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the listing.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const saveListing = async (id: number) => {
+    if (!token || editTitle.trim().length < 2) return;
+    setBusyId(id);
+    try {
+      await updateProviderListing(token, id, { title: editTitle.trim(), dailyRate: editRate.trim() || undefined });
+      setEditingId(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the listing.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const decide = async (id: number, status: "approved" | "rejected") => {
+    if (!token) return;
+    setBusyId(id);
+    try {
+      await decideProviderBooking(token, id, status);
+      setBookings((rows) => rows.map((row) => (row.id === id ? { ...row, status } : row)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the booking.");
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -86,6 +133,28 @@ export function ProviderRentalPage() {
                   </span>
                   <em>{listingStatusText(row.status)}</em>
                   <span>{amount > 0 ? `₹${Math.round(amount).toLocaleString("en-IN")}${row.rateUnit ? ` / ${row.rateUnit}` : ""}` : "Rate not set"}</span>
+                  {editingId === row.id ? (
+                    <div className="provider-card__actions">
+                      <input value={editTitle} onChange={(event) => setEditTitle(event.target.value)} />
+                      <input value={editRate} onChange={(event) => setEditRate(event.target.value)} inputMode="decimal" placeholder="Rate" />
+                      <button type="button" disabled={busyId === row.id} onClick={() => void saveListing(row.id)}>Save</button>
+                      <button type="button" onClick={() => setEditingId(null)}>Cancel</button>
+                    </div>
+                  ) : (
+                    <div className="provider-card__actions">
+                      <button type="button" disabled={busyId === row.id} onClick={() => void removeListing(row.id)}>Delete</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(row.id);
+                          setEditTitle(row.title);
+                          setEditRate(row.dailyRate == null ? "" : String(row.dailyRate));
+                        }}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -110,6 +179,12 @@ export function ProviderRentalPage() {
                 </span>
                 {row.note ? <span>{row.note}</span> : null}
                 <em>{row.status ? row.status.charAt(0).toUpperCase() + row.status.slice(1) : "Pending"}</em>
+                {String(row.status || "pending").toLowerCase() === "pending" ? (
+                  <div className="provider-card__actions">
+                    <button type="button" disabled={busyId === row.id} onClick={() => void decide(row.id, "rejected")}>Reject</button>
+                    <button type="button" disabled={busyId === row.id} onClick={() => void decide(row.id, "approved")}>Approve</button>
+                  </div>
+                ) : null}
               </article>
             ))}
           </div>

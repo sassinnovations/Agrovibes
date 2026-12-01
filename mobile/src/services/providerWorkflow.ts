@@ -546,6 +546,30 @@ export async function syncProviderListingsFromApi(token?: string | null): Promis
   }
 }
 
+export async function removeProviderListing(id: string): Promise<void> {
+  const state = await readState();
+  await writeState({
+    ...state,
+    listings: state.listings.filter((row) => row.id !== id)
+  });
+}
+
+export async function patchLocalListing(id: string, patch: { title?: string; dailyRate?: number }): Promise<void> {
+  const state = await readState();
+  await writeState({
+    ...state,
+    listings: state.listings.map((row) =>
+      row.id === id
+        ? {
+            ...row,
+            title: patch.title?.trim() || row.title,
+            dailyRate: patch.dailyRate && patch.dailyRate > 0 ? patch.dailyRate : row.dailyRate
+          }
+        : row
+    )
+  });
+}
+
 export async function getProviderListings(): Promise<ProviderListingRecord[]> {
   const state = await readState();
   return state.listings;
