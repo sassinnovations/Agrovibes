@@ -1021,6 +1021,7 @@ export async function fetchRentalListings(
       distanceKm?: number | string | null;
       createdAt: string;
       providerName: string;
+      providerUserId?: number | null;
     }>;
   };
 }
@@ -1058,6 +1059,22 @@ export async function fetchProviderBookings(token: string) {
       customerPhone: string;
       amount?: number | string | null;
       rateUnit?: string | null;
+    }>;
+  };
+}
+
+export async function fetchMyRentalBookings(token: string) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/bookings`, token)) as {
+    bookings: Array<{
+      id: number;
+      listingId?: string | null;
+      title: string;
+      category: string;
+      location: string;
+      date: string;
+      note: string;
+      status: string;
+      createdAt?: string | null;
     }>;
   };
 }

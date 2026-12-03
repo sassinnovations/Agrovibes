@@ -18,7 +18,7 @@ export type SavedBank = {
 
 export function readSavedBank(): SavedBank | null {
   try {
-    const raw = sessionStorage.getItem(BANK_KEY);
+    const raw = localStorage.getItem(BANK_KEY) || sessionStorage.getItem(BANK_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SavedBank;
     if (!parsed.accountNumber || !parsed.ifsc) return null;
@@ -29,7 +29,9 @@ export function readSavedBank(): SavedBank | null {
 }
 
 export function writeSavedBank(bank: SavedBank) {
-  sessionStorage.setItem(BANK_KEY, JSON.stringify(bank));
+  const raw = JSON.stringify(bank);
+  localStorage.setItem(BANK_KEY, raw);
+  sessionStorage.setItem(BANK_KEY, raw);
 }
 
 export function ProviderBankPage() {
@@ -77,14 +79,23 @@ export function ProviderBankPage() {
   const accountDigits = account.replace(/\D/g, "");
   const confirmDigits = confirmAccount.replace(/\D/g, "");
   const ifscCode = ifsc.toUpperCase();
-  const formReady =
-    holderName.trim().length > 1 &&
-    accountDigits.length >= 6 &&
-    accountDigits === confirmDigits &&
-    IFSC_PATTERN.test(ifscCode);
+  const formReady = accountDigits.length >= 6 && accountDigits === confirmDigits && IFSC_PATTERN.test(ifscCode);
+  const formGap = !holderName.trim()
+    ? "Enter the account holder name."
+    : accountDigits.length < 6
+      ? "Enter the full account number."
+      : accountDigits !== confirmDigits
+        ? "The account numbers do not match."
+        : !IFSC_PATTERN.test(ifscCode)
+          ? "Enter an 11-character IFSC, such as SBIN0001234."
+          : "";
 
   const verifyBank = async () => {
     if (!token) return;
+    if (holderName.trim().length < 2) {
+      setError("Enter the account holder name.");
+      return;
+    }
     if (accountDigits !== confirmDigits) {
       setError("The account numbers do not match.");
       return;
@@ -179,7 +190,8 @@ export function ProviderBankPage() {
             </p>
           ) : null}
           {error ? <p className="provider-bank__error">{error}</p> : null}
-          <button type="submit" disabled={busy || !formReady}>
+          {!formReady && formGap ? <p className="provider-bank__error">{formGap}</p> : null}
+          <button type="submit" disabled={busy}>
             {busy ? "Verifying…" : "Verify & Save Bank Account"}
           </button>
         </form>

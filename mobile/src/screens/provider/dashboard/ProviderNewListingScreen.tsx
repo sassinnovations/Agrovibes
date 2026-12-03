@@ -3,6 +3,8 @@ import {
   Alert,
   Dimensions,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -1384,7 +1386,7 @@ export function ProviderNewListingScreen() {
   const sheetHeight = step === 4 ? winH - topGap : Math.min(594, winH - topGap);
 
   return (
-    <View style={styles.overlay}>
+    <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <Pressable style={styles.backdrop} onPress={() => navigation.goBack()} />
       <View
         style={[
@@ -1448,6 +1450,7 @@ export function ProviderNewListingScreen() {
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
         >
           {step === 1 ? (
             <View style={[styles.card, styles.step1Card]}>
@@ -3953,7 +3956,7 @@ export function ProviderNewListingScreen() {
           setMapOpen(false);
         }}
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

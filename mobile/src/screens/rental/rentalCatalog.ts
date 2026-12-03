@@ -17,6 +17,7 @@ export type RentalCatalogItem = {
   mrp: number;
   unitLabel: string;
   image: ImageSourcePropType;
+  providerUserId?: number | null;
 };
 
 export type RentalCatalogSub = {
@@ -68,8 +69,19 @@ export const RENTAL_CATALOG_SUBS: Record<string, RentalCatalogSub[]> = {
   transplanting: [
     { id: "paddy", label: "Paddy", image: crop },
     { id: "nursery", label: "Nursery", image: greenhouse }
-  ]
+  ],
+  warehouse: [{ id: "storage", label: "Storage", image: greenhouse }]
 };
+
+export function rentalSubCategoryForListing(category: string, title: string, portalCategoryId: string) {
+  const text = `${category} ${title}`.toLowerCase();
+  if (portalCategoryId === "machinery") {
+    if (/\bused\b|refurbished|second[- ]hand/.test(text)) return "used";
+    if (text.includes("tractor") || text.includes("harvester")) return "tractors";
+    return "tools";
+  }
+  return RENTAL_CATALOG_SUBS[portalCategoryId]?.[0]?.id ?? "all";
+}
 
 export const RENTAL_CATALOG: RentalCatalogItem[] = [
   {

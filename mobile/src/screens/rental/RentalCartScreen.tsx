@@ -14,7 +14,7 @@ import { saveCustomerRentalBooking, uploadCustomerBookings } from "./customerRen
 import { BookingDateField } from "./BookingDateField";
 import { portalCategoryForListing } from "./rentalCategories";
 import { catalogItemById, RENTAL_CATALOG_SUBS } from "./rentalCatalog";
-import { clearRentalCart, getRentalCart, rememberRentalCartImages, type RentalCartLine } from "./rentalCart";
+import { clearRentalCart, getRentalCart, rememberRentalCartImages, removeRentalCartLine, type RentalCartLine } from "./rentalCart";
 
 const TIMES = ["6:00 AM", "7:00 AM", "8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"];
 const GREEN = "#178a45";
@@ -140,7 +140,7 @@ export function RentalCartScreen() {
               setDone(false);
             });
           }}
-          accessibilityLabel="Clear cart"
+          accessibilityLabel="Clear all cart items"
         >
           <Ionicons name="trash-outline" size={18} color="#1a1a1a" />
         </Pressable>
@@ -163,6 +163,15 @@ export function RentalCartScreen() {
                 <Text style={styles.itemPrice}>{rupee(line.unitPrice * line.quantity)}</Text>
               </View>
               <Image source={photo} style={styles.photo} resizeMode="cover" />
+              <Pressable
+                style={styles.roundBtn}
+                onPress={() => {
+                  void removeRentalCartLine(line.listingId, line.option).then(setLines);
+                }}
+                accessibilityLabel={`Remove ${line.title}`}
+              >
+                <Ionicons name="trash-outline" size={16} color="#1a1a1a" />
+              </Pressable>
             </View>
           );
         })}

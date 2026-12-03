@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
+import { fetchMyRentalBookings, type CustomerRentalBooking } from "../../api/rentals";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
 import { useProviderJourney } from "../../components/provider/useProviderJourney";
+import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
 
 const SHORTCUTS = [
@@ -59,19 +61,42 @@ function ShortcutIcon({ name }: { name: (typeof SHORTCUTS)[number]["icon"] }) {
 export function RentalsPortalPage() {
   const { token, user } = useAuth();
   const journey = useProviderJourney(token);
-  const [location, setLocation] = useState(user?.locationLabel?.trim() || "Add location");
-  const [lat, setLat] = useState<number | null>(user?.locationLat ?? null);
-  const [lng, setLng] = useState<number | null>(user?.locationLng ?? null);
+  const savedPlace = readRentalPlace();
+  const [location, setLocation] = useState(savedPlace?.label || user?.locationLabel?.trim() || "Add location");
+  const [lat, setLat] = useState<number | null>(savedPlace?.lat ?? user?.locationLat ?? null);
+  const [lng, setLng] = useState<number | null>(savedPlace?.lng ?? user?.locationLng ?? null);
   const [mapOpen, setMapOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [bookings, setBookings] = useState<CustomerRentalBooking[]>([]);
   useEffect(() => {
     if (location !== "Add location") return;
-    const saved = user?.locationLabel?.trim();
-    if (!saved) return;
-    setLocation(saved);
+    const saved = readRentalPlace();
+    if (saved?.label) {
+      setLocation(saved.label);
+      setLat(saved.lat);
+      setLng(saved.lng);
+      return;
+    }
+    const profile = user?.locationLabel?.trim();
+    if (!profile) return;
+    setLocation(profile);
     setLat(user?.locationLat ?? null);
     setLng(user?.locationLng ?? null);
   }, [location, user?.locationLabel, user?.locationLat, user?.locationLng]);
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    void fetchMyRentalBookings(token)
+      .then((data) => {
+        if (active) setBookings(data.bookings || []);
+      })
+      .catch(() => {
+        if (active) setBookings([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
   const cards = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return EXPLORE;
@@ -132,6 +157,7 @@ export function RentalsPortalPage() {
           setLocation(value.label);
           setLat(value.lat);
           setLng(value.lng);
+          writeRentalPlace({ label: value.label, lat: value.lat, lng: value.lng });
           setMapOpen(false);
         }}
       />
@@ -192,6 +218,26 @@ export function RentalsPortalPage() {
           <span>In-app Support</span>
         </div>
       </div>
+
+      <div className="rentals-section-head">
+        <h2>Your bookings</h2>
+      </div>
+      {bookings.length === 0 ? (
+        <p className="rentals-note">Booked cart items show here with their status.</p>
+      ) : (
+        <div className="rentals-list">
+          {bookings.map((booking) => (
+            <article key={booking.id} className="rentals-card">
+              <h3>{booking.title}</h3>
+              <p>
+                {booking.date || "Date not set"}
+                {booking.location ? ` · ${booking.location}` : ""}
+                {` · ${booking.status || "pending"}`}
+              </p>
+            </article>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

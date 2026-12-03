@@ -14,6 +14,19 @@ export type PublicRentalListing = {
   locationLabel?: string | null;
   radiusKm?: number | string | null;
   distanceKm?: number | string | null;
+  providerUserId?: number | null;
+};
+
+export type CustomerRentalBooking = {
+  id: number;
+  listingId?: string | null;
+  title: string;
+  category: string;
+  location: string;
+  date: string;
+  note: string;
+  status: string;
+  createdAt?: string | null;
 };
 
 export async function fetchPublicRentals(token: string | null, near?: { lat?: number | null; lng?: number | null }) {
@@ -25,6 +38,12 @@ export async function fetchPublicRentals(token: string | null, near?: { lat?: nu
   const query = params.toString();
   return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/listings${query ? `?${query}` : ""}`, token)) as {
     listings: PublicRentalListing[];
+  };
+}
+
+export async function fetchMyRentalBookings(token: string) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/bookings`, token)) as {
+    bookings: CustomerRentalBooking[];
   };
 }
 

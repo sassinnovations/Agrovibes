@@ -52,6 +52,7 @@ const {
   sendCallCancelledPush,
   sendSocialPushToUser,
   sendSocialPushToFollowers,
+  sendPushToUser,
   directMessagePushPayload
 } = require("../pushNotifications");
 const { setCallSession, clearCallSession, isUserBusy, isRoomRinging } = require("../activeCallSessions");
@@ -5916,7 +5917,8 @@ router.get("/v1/social/notifications", authRequired, async (req, res) => {
       (r) =>
         r.type === "provider_kyc_submitted" ||
         r.type === "provider_kyc_approved" ||
-        r.type === "provider_kyc_rejected"
+        r.type === "provider_kyc_rejected" ||
+        String(r.type || "").startsWith("rental_")
     );
     // Expire abandoned live_start posts so notifications don't keep showing "Join live".
     const staleLivePostIds = [];
@@ -5959,7 +5961,8 @@ router.get("/v1/social/notifications", authRequired, async (req, res) => {
         r.type === "weather_alert" ||
         r.type === "provider_kyc_submitted" ||
         r.type === "provider_kyc_approved" ||
-        r.type === "provider_kyc_rejected"
+        r.type === "provider_kyc_rejected" ||
+        String(r.type || "").startsWith("rental_")
       );
     }).length;
     res.json({
@@ -11979,6 +11982,7 @@ router.post("/v1/provider/listings", authRequired, async (req, res) => {
       [userId, title, category, channel, rcNumber, imageUrl, dailyRate, rateUnit, locationLabel, locationLat, locationLng, radiusKm]
     );
     res.status(201).json({ listing: inserted.rows[0] });
+    notifyRentalUser(userId, "Listing submitted", `${title} was sent for approval.`, "rental_listing_submitted");
   } catch (error) {
     res.status(500).json({ message: "Failed to submit listing", error: error?.message || String(error) });
   }
@@ -12017,14 +12021,14 @@ router.get("/v1/rentals/listings", authOptional, async (req, res) => {
             )
           )::numeric, 1)
         END AS "distanceKm",
+        l.user_id AS "providerUserId",
         COALESCE(u.full_name, 'Provider') AS "providerName"
       FROM provider_listings l
       LEFT JOIN learn_users u ON u.id = l.user_id
       WHERE lower(COALESCE(l.status, '')) NOT IN ('unpublished', 'rejected')
         AND (lower(COALESCE(l.status, '')) = 'approved' OR l.user_id = $1)
         AND (
-          l.user_id = $1
-          OR $2::float8 IS NULL
+          $2::float8 IS NULL
           OR $3::float8 IS NULL
           OR (
             COALESCE(l.location_lat, u.location_lat) IS NOT NULL
@@ -12207,6 +12211,33 @@ router.get("/v1/admin/listings", authRequired, requireRole("admin"), async (req,
   }
 });
 
+function notifyRentalUser(userId, title, body, type) {
+  const id = Number(userId);
+  if (!Number.isFinite(id) || id <= 0) return;
+  const note = `${String(title || "Cropvibe")}. ${String(body || "")}`.trim();
+  const kind = String(type || "rental_update");
+  void (async () => {
+    try {
+      await ensureSocialNotificationsTable();
+      await query(
+        `
+        INSERT INTO social_notifications (user_id, actor_id, type, is_read, comment_excerpt)
+        VALUES ($1, $1, $2, false, $3)
+        `,
+        [id, kind, note.slice(0, 500)]
+      );
+      emitNotificationSync(id, { unreadDelta: 1 });
+    } catch {
+      // Push can still be delivered when the in-app row cannot be saved.
+    }
+    await sendPushToUser(id, {
+      title: String(title || "Cropvibe"),
+      body: String(body || ""),
+      data: { type: kind, title: String(title || ""), body: String(body || "") }
+    }).catch(() => undefined);
+  })();
+}
+
 async function ensureRentalBookingsTable() {
   await ensureLearnUsersTable();
   await query(
@@ -12244,7 +12275,20 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
       res.status(400).json({ message: "A booking needs an item and a date." });
       return;
     }
+    await ensureProviderListingsTable();
     await ensureRentalBookingsTable();
+    let providerUserId = 0;
+    if (listingId) {
+      const owner = await query(
+        `SELECT user_id FROM provider_listings WHERE id::text = $1 LIMIT 1`,
+        [listingId]
+      );
+      providerUserId = Number(owner.rows[0]?.user_id) || 0;
+      if (providerUserId === userId) {
+        res.status(400).json({ message: "You cannot book your own listing." });
+        return;
+      }
+    }
     const inserted = await query(
       `
       INSERT INTO rental_bookings (user_id, listing_id, title, category, location, booking_date, note, status)
@@ -12254,8 +12298,44 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
       [userId, listingId || null, title, category, location, bookingDate, note]
     );
     res.status(201).json({ booking: inserted.rows[0] });
+    if (providerUserId > 0) {
+      notifyRentalUser(providerUserId, "New booking", `${title} was booked for ${bookingDate}.`, "rental_booking_created");
+    }
   } catch (error) {
     res.status(500).json({ message: "Failed to save booking", error: error?.message || String(error) });
+  }
+});
+
+router.get("/v1/rentals/bookings", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    if (!Number.isFinite(userId) || userId <= 0) {
+      res.status(401).json({ message: "Invalid auth session" });
+      return;
+    }
+    await ensureRentalBookingsTable();
+    const result = await query(
+      `
+      SELECT
+        id,
+        listing_id AS "listingId",
+        title,
+        category,
+        location,
+        booking_date AS "date",
+        note,
+        status,
+        created_at AS "createdAt"
+      FROM rental_bookings
+      WHERE user_id = $1
+      ORDER BY created_at DESC
+      LIMIT 100
+      `,
+      [userId]
+    );
+    res.json({ bookings: result.rows });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to load bookings", error: error?.message || String(error) });
   }
 });
 
@@ -12325,32 +12405,36 @@ router.patch("/v1/provider/bookings/:id", authRequired, async (req, res) => {
     }
     await ensureProviderListingsTable();
     await ensureRentalBookingsTable();
-    const updated = await query(
+    const owned = await query(
       `
-      UPDATE rental_bookings b
-      SET status = $3
+      SELECT b.id, b.user_id AS "customerId", b.title
+      FROM rental_bookings b
+      JOIN provider_listings l
+        ON l.user_id = $2
+       AND (
+         NULLIF(b.listing_id, '') = l.id::text
+         OR lower(b.title) = lower(l.title)
+       )
       WHERE b.id = $1
-        AND EXISTS (
-          SELECT 1
-          FROM provider_listings l
-          WHERE l.user_id = $2
-            AND (
-              NULLIF(b.listing_id, '') = l.id::text
-              OR (
-                COALESCE(NULLIF(b.listing_id, ''), '') = ''
-                AND lower(b.title) = lower(l.title)
-              )
-            )
-        )
-      RETURNING b.id, b.status
+      LIMIT 1
       `,
-      [bookingId, userId, status]
+      [bookingId, userId]
     );
-    if (!updated.rows[0]) {
+    if (!owned.rows[0]) {
       res.status(404).json({ message: "Booking not found" });
       return;
     }
+    const updated = await query(
+      `UPDATE rental_bookings SET status = $2 WHERE id = $1 RETURNING id, status`,
+      [bookingId, status]
+    );
     res.json({ booking: updated.rows[0] });
+    notifyRentalUser(
+      owned.rows[0].customerId,
+      status === "approved" ? "Booking approved" : "Booking declined",
+      `${owned.rows[0].title} is ${status}.`,
+      status === "approved" ? "rental_booking_approved" : "rental_booking_rejected"
+    );
   } catch (error) {
     res.status(500).json({ message: "Failed to update booking", error: error?.message || String(error) });
   }
@@ -12423,7 +12507,7 @@ router.post("/v1/admin/listings/:id/respond", authRequired, requireRole("admin")
       UPDATE provider_listings
       SET status = $2, reviewed_at = NOW(), removal_reason = $3
       WHERE id = $1
-      RETURNING id, status
+      RETURNING id, status, user_id AS "userId", title
       `,
       [listingId, status, action === "unpublish" ? reason : null]
     );
@@ -12433,6 +12517,12 @@ router.post("/v1/admin/listings/:id/respond", authRequired, requireRole("admin")
     }
     await cacheDel(MARKETPLACE_LISTINGS_CACHE_KEY);
     res.json({ listing: { id: listingId, status: adminListingStatus(status) } });
+    notifyRentalUser(
+      updated.rows[0].userId,
+      status === "approved" ? "Listing approved" : "Listing unpublished",
+      `${updated.rows[0].title || "Your listing"} is ${status}.`,
+      status === "approved" ? "rental_listing_approved" : "rental_listing_unpublished"
+    );
   } catch (error) {
     res.status(500).json({ message: "Failed to update listing", error: error?.message || String(error) });
   }

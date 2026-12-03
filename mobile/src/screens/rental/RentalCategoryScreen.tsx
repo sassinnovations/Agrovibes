@@ -11,7 +11,7 @@ import { navigateToRentalCart, navigateToRentalCategory } from "../../navigation
 import { useAndroidNestedStackBack } from "../../navigation/useAndroidScreenBack";
 import { APP_BLACK, APP_LIME, APP_SURFACE, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../theme/appColors";
 import { portalCategoryForListing, RENTAL_CATEGORIES, rentalCategoryById } from "./rentalCategories";
-import { RENTAL_CATALOG_SUBS, type RentalCatalogItem, type RentalCatalogSub } from "./rentalCatalog";
+import { RENTAL_CATALOG_SUBS, rentalSubCategoryForListing, type RentalCatalogItem, type RentalCatalogSub } from "./rentalCatalog";
 import { addRentalCartLine, setRentalCartLine } from "./rentalCart";
 
 const BACK_ICON = require("../../../assets/market/back-icon.png");
@@ -69,6 +69,7 @@ function liveListingToCatalog(row: {
   rateUnit?: string | null;
   locationLabel?: string | null;
   distanceKm?: number | string | null;
+  providerUserId?: number | null;
 }): RentalCatalogItem {
   const categoryId = portalCategoryForListing(row.category, row.title);
   const cover = RENTAL_CATALOG_SUBS[categoryId]?.[0];
@@ -81,7 +82,7 @@ function liveListingToCatalog(row: {
   return {
     id: String(row.id),
     categoryId,
-    subCategoryId: cover?.id ?? "all",
+    subCategoryId: rentalSubCategoryForListing(row.category, row.title, categoryId),
     title: row.title,
     subtitle: [row.category, row.channel, provider, place, away].filter(Boolean).join(" · "),
     detail: `${row.title} is an approved Cropvibe listing.`,
@@ -94,7 +95,8 @@ function liveListingToCatalog(row: {
     price,
     mrp: price,
     unitLabel: row.rateUnit || "Booking",
-    image: uploaded ? { uri: uploaded } : cover?.image ?? RENTAL_CATALOG_SUBS.machinery[0].image
+    image: uploaded ? { uri: uploaded } : cover?.image ?? RENTAL_CATALOG_SUBS.machinery[0].image,
+    providerUserId: row.providerUserId ?? null
   };
 }
 
@@ -145,8 +147,8 @@ export function RentalCategoryScreen() {
 
   const items = useMemo(() => {
     if (!category) return [];
-    return liveItems.filter((item) => item.categoryId === category.id);
-  }, [category, liveItems]);
+    return liveItems.filter((item) => item.categoryId === category.id && (!activeSub || item.subCategoryId === activeSub));
+  }, [activeSub, category, liveItems]);
 
   const mainWidth = width - SIDEBAR_W;
   const cardWidth = Math.floor((mainWidth - 16 - 8) / 2);
@@ -158,6 +160,9 @@ export function RentalCategoryScreen() {
     return pairs;
   }, [items]);
 
+  const ownListing = (item: RentalCatalogItem) =>
+    Number(item.providerUserId) > 0 && Number(item.providerUserId) === Number(user?.id);
+
   const openItem = (item: RentalCatalogItem, startQty: number) => {
     setSelected(item);
     setOption(item.options[0] ?? "");
@@ -166,6 +171,7 @@ export function RentalCategoryScreen() {
 
   const bookSelected = () => {
     if (!selected) return;
+    if (Number(selected.providerUserId) > 0 && Number(selected.providerUserId) === Number(user?.id)) return;
     const item = selected;
     const chosen = option || item.options[0] || item.unitLabel;
     const count = Math.max(quantity, 1);
@@ -233,6 +239,7 @@ export function RentalCategoryScreen() {
                     item={row.left}
                     onOpen={() => openItem(row.left, 0)}
                     onAdd={() => {
+                      if (ownListing(row.left)) return;
                       if (category) void rememberCartItem(row.left, category.title);
                       openItem(row.left, 1);
                     }}
@@ -246,8 +253,9 @@ export function RentalCategoryScreen() {
                         if (row.right) openItem(row.right, 0);
                       }}
                       onAdd={() => {
-                        if (row.right && category) void rememberCartItem(row.right, category.title);
-                        if (row.right) openItem(row.right, 1);
+                        if (!row.right || ownListing(row.right)) return;
+                        if (category) void rememberCartItem(row.right, category.title);
+                        openItem(row.right, 1);
                       }}
                     />
                   </View>

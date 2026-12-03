@@ -71,6 +71,13 @@ export const RENTAL_CATEGORIES: RentalCategory[] = [
     blurb: "Teams and machines for paddy and seedling transplanting.",
     wash: "#1c2b22",
     image: "/rentals/crop.png"
+  },
+  {
+    id: "warehouse",
+    title: "Warehouses",
+    blurb: "Storage and godown space listed by providers.",
+    wash: "#243028",
+    image: "/rentals/crop.png"
   }
 ];
 
@@ -108,5 +115,6 @@ export function portalCategoryForListing(category: string, title: string) {
   if (/(labour|labor|manual)/.test(text)) return "labour";
   if (text.includes("soil")) return "soil";
   if (text.includes("transplant")) return "transplanting";
+  if (text.includes("warehouse") || text.includes("godown") || text.includes("cold storage") || text.includes("storage")) return "warehouse";
   return "machinery";
 }

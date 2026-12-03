@@ -8,10 +8,12 @@ import { useNotificationPanel } from "../../context/NotificationPanelContext";
 import { navigateToRentalCart, navigateToRentalCategory, navigationRef } from "../../navigation/navigationRef";
 import { useAndroidTabBackToHome } from "../../navigation/useAndroidScreenBack";
 import { useAuth } from "../../auth/AuthContext";
+import { fetchMyRentalBookings } from "../../services/api";
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../theme/appColors";
 import { useTopChromeInset } from "../../theme/topChromeInset";
 import { uploadCustomerBookings } from "./customerRentalBookings";
 import { getRentalCart, type RentalCartLine } from "./rentalCart";
+import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 
 const LOGO = require("../../../assets/crop vibe.png");
 const HERO_TRACTOR = require("../../../assets/rentals/hero-tractor.png");
@@ -46,11 +48,27 @@ export function RentalBookingsPortalScreen() {
   const [mapMode, setMapMode] = useState<"current" | "manual" | null>(null);
   const [cart, setCart] = useState<RentalCartLine[]>([]);
   const [query, setQuery] = useState("");
+  const [bookings, setBookings] = useState<Array<{ id: number; title: string; date: string; status: string; location: string }>>([]);
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      void uploadCustomerBookings(token).catch(() => undefined);
+      void readRentalPlace().then((saved) => {
+        if (!active || !saved) return;
+        setLocation(saved.label);
+        setLocationLat(saved.lat);
+        setLocationLng(saved.lng);
+      });
+      if (token) {
+        void uploadCustomerBookings(token).catch(() => undefined);
+        void fetchMyRentalBookings(token)
+          .then((data) => {
+            if (active) setBookings(data.bookings || []);
+          })
+          .catch(() => {
+            if (active) setBookings([]);
+          });
+      }
       void getRentalCart().then((lines) => {
         if (active) setCart(lines);
       });
@@ -198,6 +216,24 @@ export function RentalBookingsPortalScreen() {
             <Text style={styles.confidenceItem}>In-app Support</Text>
           </View>
         </View>
+
+        <View style={styles.sectionHead}>
+          <Text style={styles.sectionTitle}>Your bookings</Text>
+        </View>
+        {bookings.length === 0 ? (
+          <Text style={styles.empty}>Booked cart items show here with their status.</Text>
+        ) : (
+          bookings.map((booking) => (
+            <View key={booking.id} style={styles.confidence}>
+              <Text style={styles.confidenceTitle}>{booking.title}</Text>
+              <Text style={styles.confidenceItem}>
+                {booking.date || "Date not set"}
+                {booking.location ? ` · ${booking.location}` : ""}
+                {` · ${booking.status || "pending"}`}
+              </Text>
+            </View>
+          ))
+        )}
       </ScrollView>
 
       <Modal visible={locationOpen} transparent animationType="fade" onRequestClose={() => setLocationOpen(false)}>
@@ -238,6 +274,7 @@ export function RentalBookingsPortalScreen() {
           setLocation(value.label);
           setLocationLat(value.lat);
           setLocationLng(value.lng);
+          void writeRentalPlace({ label: value.label, lat: value.lat, lng: value.lng });
           setMapMode(null);
         }}
       />

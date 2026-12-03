@@ -3,7 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { bookPublicRental } from "../../api/rentals";
 import { useAuth } from "../../auth/AuthContext";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
-import { clearWebRentalCart, readWebRentalCart, type WebRentalCartLine } from "./rentalCart";
+import { clearWebRentalCart, readWebRentalCart, removeWebRentalCartLine, type WebRentalCartLine } from "./rentalCart";
+import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
 
 const TIMES = ["6:00 AM", "7:00 AM", "8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"];
@@ -18,14 +19,17 @@ export function RentalCartPage() {
   const [lines, setLines] = useState<WebRentalCartLine[]>(() => readWebRentalCart());
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
-  const [place, setPlace] = useState(params.get("location") || user?.locationLabel || "");
+  const savedPlace = readRentalPlace();
+  const [place, setPlace] = useState(params.get("location") || savedPlace?.label || user?.locationLabel || "");
   const [lat, setLat] = useState<number | null>(() => {
     const value = Number(params.get("lat"));
-    return Number.isFinite(value) ? value : user?.locationLat ?? null;
+    if (Number.isFinite(value)) return value;
+    return savedPlace?.lat ?? user?.locationLat ?? null;
   });
   const [lng, setLng] = useState<number | null>(() => {
     const value = Number(params.get("lng"));
-    return Number.isFinite(value) ? value : user?.locationLng ?? null;
+    if (Number.isFinite(value)) return value;
+    return savedPlace?.lng ?? user?.locationLng ?? null;
   });
   const [mapOpen, setMapOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,7 +77,7 @@ export function RentalCartPage() {
       }
       clearWebRentalCart();
       setLines([]);
-      setDone(`Booking created for ${date} at ${time}.`);
+      setDone(`Booking created for ${date} at ${time}. Open Rentals to see the status.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The booking was not saved.");
     } finally {
@@ -107,6 +111,14 @@ export function RentalCartPage() {
             <em>{rupee(line.unitPrice * line.quantity)}</em>
           </div>
           {line.imageUrl ? <img src={line.imageUrl} alt="" /> : <span className="cart-page__photo" />}
+          <button
+            type="button"
+            className="cart-page__round"
+            onClick={() => setLines(removeWebRentalCartLine(line.listingId))}
+            aria-label={`Remove ${line.title}`}
+          >
+            Remove
+          </button>
         </article>
       ))}
 
@@ -162,6 +174,7 @@ export function RentalCartPage() {
               setPlace(value.label);
               setLat(value.lat);
               setLng(value.lng);
+              writeRentalPlace({ label: value.label, lat: value.lat, lng: value.lng });
               setMapOpen(false);
             }}
           />

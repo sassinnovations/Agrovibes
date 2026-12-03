@@ -402,7 +402,7 @@ function BookingCard({
         style: status === "approved" ? "default" : "destructive",
         onPress: () => {
           void onDecide(booking.id, status).catch((error) => {
-            Alert.alert("Could not update booking", error instanceof Error ? error.message : "The booking was not updated.");
+            Alert.alert(error instanceof Error ? error.message : "The booking was not updated.");
           });
         }
       }

@@ -4,6 +4,7 @@ import { bookPublicRental, fetchPublicRentals, type PublicRentalListing } from "
 import { useAuth } from "../../auth/AuthContext";
 import { portalCategoryForListing, RENTAL_CATEGORIES, rentalCategoryById } from "./rentalCatalog";
 import { addWebRentalCart } from "./rentalCart";
+import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
 
 function rateLabel(row: PublicRentalListing) {
@@ -18,11 +19,12 @@ export function RentalCategoryPage() {
   const navigate = useNavigate();
   const { categoryId = "all" } = useParams();
   const [params] = useSearchParams();
-  const location = params.get("location") || "Telangana";
+  const savedPlace = readRentalPlace();
+  const location = params.get("location") || savedPlace?.label || user?.locationLabel?.trim() || "Add location";
   const nearLat = Number(params.get("lat"));
   const nearLng = Number(params.get("lng"));
-  const lat = Number.isFinite(nearLat) ? nearLat : user?.locationLat;
-  const lng = Number.isFinite(nearLng) ? nearLng : user?.locationLng;
+  const lat = Number.isFinite(nearLat) ? nearLat : savedPlace?.lat ?? user?.locationLat;
+  const lng = Number.isFinite(nearLng) ? nearLng : savedPlace?.lng ?? user?.locationLng;
   const search = (() => {
     const next = new URLSearchParams();
     if (location) next.set("location", location);
@@ -40,6 +42,12 @@ export function RentalCategoryPage() {
   const [notice, setNotice] = useState("");
   const [dates, setDates] = useState<Record<number, string>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!location || location === "Add location" || lat == null || lng == null) return;
+    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
+    writeRentalPlace({ label: location, lat: Number(lat), lng: Number(lng) });
+  }, [location, lat, lng]);
 
   useEffect(() => {
     let active = true;
@@ -74,6 +82,10 @@ export function RentalCategoryPage() {
     const date = dates[row.id] || "";
     if (date.length < 4) {
       setError("Choose a date before booking.");
+      return;
+    }
+    if (Number(row.providerUserId) > 0 && Number(row.providerUserId) === Number(user?.id)) {
+      setError("You cannot book your own listing.");
       return;
     }
     setBusyId(row.id);
@@ -151,6 +163,9 @@ export function RentalCategoryPage() {
               {row.distanceKm != null && row.distanceKm !== "" ? ` · ${row.distanceKm} km away` : ""}
               {` · ${rateLabel(row)}`}
             </p>
+            {Number(row.providerUserId) === Number(user?.id) ? (
+              <p className="rentals-note">This is your listing. You can book other providers only.</p>
+            ) : (
             <div className="rentals-card__row">
               <input
                 type="date"
@@ -178,6 +193,7 @@ export function RentalCategoryPage() {
                 {busyId === row.id ? "Booking…" : "Book"}
               </button>
             </div>
+            )}
           </article>
         ))}
       </div>

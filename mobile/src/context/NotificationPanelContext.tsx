@@ -975,6 +975,9 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   };
 
   const liveStartLabel = (n: any) => {
+    if (String(n?.type || "").startsWith("rental_")) {
+      return String(n.commentExcerpt || "").trim() || "Rental update";
+    }
     if (
       n.type === "provider_kyc_approved" ||
       n.type === "provider_kyc_rejected" ||

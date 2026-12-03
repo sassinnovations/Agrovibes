@@ -219,6 +219,7 @@ export function ProviderBankDetailsScreen() {
         contentContainerStyle={pf.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
       >
         <Text style={pf.sectionTitle}>{payouts ? "Add Bank Account" : "Bank Account Verification"}</Text>
         <Text style={pf.sectionSub}>

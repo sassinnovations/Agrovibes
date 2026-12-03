@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { Ionicons } from "@expo/vector-icons";
@@ -60,7 +60,11 @@ export function ProviderListingScreen() {
       <Pressable style={styles.refreshBtn} onPress={() => void load()} disabled={refreshing}>
         <Text style={styles.refreshText}>{refreshing ? "Refreshing…" : "Refresh status"}</Text>
       </Pressable>
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load()} tintColor={APP_LIME} />}
+      >
         <Text style={styles.title}>Your listings</Text>
         <Text style={styles.sub}>Create a rental, service, store, or educator listing.</Text>
         {registrationStatus === "approved" && !bankReady ? (

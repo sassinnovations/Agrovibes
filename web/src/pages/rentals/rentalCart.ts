@@ -38,3 +38,9 @@ export function addWebRentalCart(line: WebRentalCartLine) {
 export function clearWebRentalCart() {
   writeWebRentalCart([]);
 }
+
+export function removeWebRentalCartLine(listingId: string) {
+  const next = readWebRentalCart().filter((item) => item.listingId !== listingId);
+  writeWebRentalCart(next);
+  return next;
+}
