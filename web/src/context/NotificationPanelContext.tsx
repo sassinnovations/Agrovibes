@@ -95,6 +95,9 @@ function activityLabel(entry: SocialPostActivityNotification) {
   if (entry.type === "live_start" || entry.type === "live_scheduled" || entry.type === "live_reminder") {
     return `${name} started live`;
   }
+  if (String(entry.type || "").startsWith("rental_")) {
+    return note || "Rental update";
+  }
   return `${name} liked your ${kind}`;
 }
 

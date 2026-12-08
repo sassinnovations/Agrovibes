@@ -63,6 +63,7 @@ const { emitDirectMessage, emitDirectMessageDeleted, emitMessagesRead, emitMessa
 const { isCloudFrontConfigured } = require("../s3Storage");
 const { mapsConfigHandler, parseMapCoord } = require("../googleMaps");
 const { searchPlaces, resolvePlace, loadForecast } = require("../weather");
+const { payuConfig, requestHash, responseHash, cleanText, payuMethod } = require("../payuCheckout");
 
 const router = express.Router();
 router.use(require("./plantHealth"));
@@ -10830,6 +10831,211 @@ router.post("/v1/payments/razorpay/verify", (req, res) => {
   }
 
   res.json({ ok: true, mock: false });
+});
+
+let payuCheckoutTableReady = false;
+
+async function ensurePayuCheckoutTable() {
+  if (payuCheckoutTableReady) return;
+  await query(
+    `
+    CREATE TABLE IF NOT EXISTS payu_checkouts (
+      txnid TEXT PRIMARY KEY,
+      user_id INT NOT NULL,
+      amount TEXT NOT NULL,
+      productinfo TEXT NOT NULL,
+      firstname TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      method TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'created',
+      mihpayid TEXT NOT NULL DEFAULT '',
+      start_token TEXT NOT NULL UNIQUE,
+      return_url TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    `
+  );
+  await query(`ALTER TABLE payu_checkouts ADD COLUMN IF NOT EXISTS return_url TEXT NOT NULL DEFAULT ''`);
+  payuCheckoutTableReady = true;
+}
+
+function payuReturnUrl(requested) {
+  const fallback = String(process.env.WEB_APP_URL || "http://localhost:5173").replace(/\/$/, "");
+  const allowed = String(process.env.CORS_ORIGIN || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  try {
+    const parsed = new URL(String(requested || ""));
+    if (allowed.includes(parsed.origin) || parsed.origin === new URL(fallback).origin) {
+      return `${parsed.origin}/rentals/cart`;
+    }
+  } catch {
+    // Use the configured web app.
+  }
+  return `${fallback}/rentals/cart`;
+}
+
+function publicApiBase(req) {
+  const configured = String(process.env.PUBLIC_API_URL || "").trim().replace(/\/$/, "");
+  if (configured) return configured;
+  const proto = String(req.get("x-forwarded-proto") || req.protocol || "http").split(",")[0].trim();
+  return `${proto}://${req.get("host")}`;
+}
+
+router.post("/v1/payments/payu/checkout", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const config = payuConfig();
+    if (!config.key || !config.salt) {
+      res.status(503).json({ message: "PayU test mode is not configured. Add the test merchant key and salt, then restart the API." });
+      return;
+    }
+    const method = payuMethod(req.body?.method);
+    if (!method) {
+      res.status(400).json({ message: "Choose UPI, card, net banking, or wallet." });
+      return;
+    }
+    const amountNumber = Number(req.body?.amount);
+    if (!Number.isFinite(amountNumber) || amountNumber < 1) {
+      res.status(400).json({ message: "The payable amount must be at least ₹1." });
+      return;
+    }
+    const amount = amountNumber.toFixed(2);
+    const email = cleanText(req.body?.email, 80);
+    const firstname = cleanText(req.body?.firstname, 60) || "Customer";
+    const phone = String(req.body?.phone || "").replace(/\D/g, "").slice(-10);
+    const productinfo = cleanText(req.body?.productinfo, 100) || "Cropvibe rental";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ message: "PayU needs an email address. Add one on your profile, then try again." });
+      return;
+    }
+    const txnid = `cv${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`.slice(0, 25);
+    const startToken = crypto.randomBytes(24).toString("hex");
+    const returnUrl = payuReturnUrl(req.body?.returnUrl);
+    await ensurePayuCheckoutTable();
+    await query(
+      `
+      INSERT INTO payu_checkouts (txnid, user_id, amount, productinfo, firstname, email, phone, method, start_token, status)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'created')
+      `,
+      [txnid, userId, amount, productinfo, firstname, email, phone, String(req.body.method).toLowerCase(), startToken]
+    );
+    await query(`UPDATE payu_checkouts SET return_url = $2 WHERE txnid = $1`, [txnid, returnUrl]);
+    res.json({
+      txnid,
+      mode: config.live ? "live" : "test",
+      startUrl: `${publicApiBase(req)}/api/v1/payments/payu/start/${startToken}`
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Could not start PayU checkout", error: error?.message || String(error) });
+  }
+});
+
+router.get("/v1/payments/payu/start/:token", async (req, res) => {
+  try {
+    const config = payuConfig();
+    if (!config.key || !config.salt) {
+      res.status(503).send("PayU is not configured.");
+      return;
+    }
+    await ensurePayuCheckoutTable();
+    const found = await query(`SELECT * FROM payu_checkouts WHERE start_token = $1 LIMIT 1`, [req.params.token]);
+    const row = found.rows[0];
+    if (!row) {
+      res.status(404).send("This payment link is no longer valid.");
+      return;
+    }
+    const hash = requestHash({
+      key: config.key,
+      salt: config.salt,
+      txnid: row.txnid,
+      amount: row.amount,
+      productinfo: row.productinfo,
+      firstname: row.firstname,
+      email: row.email
+    });
+    const method = payuMethod(row.method);
+    const callback = `${publicApiBase(req)}/api/v1/payments/payu/callback`;
+    const fields = {
+      key: config.key,
+      txnid: row.txnid,
+      amount: row.amount,
+      productinfo: row.productinfo,
+      firstname: row.firstname,
+      email: row.email,
+      phone: row.phone || "",
+      surl: callback,
+      furl: callback,
+      hash,
+      pg: method?.pg || "",
+      enforce_paymethod: method?.enforce || ""
+    };
+    const inputs = Object.entries(fields)
+      .filter(([, value]) => value)
+      .map(([name, value]) => `<input type="hidden" name="${name}" value="${String(value).replace(/"/g, "&quot;")}" />`)
+      .join("");
+    res.set("Content-Type", "text/html; charset=utf-8");
+    res.send(`<!DOCTYPE html><html><body><p>Opening PayU ${config.live ? "live" : "test"} checkout…</p><form id="payu" method="post" action="${config.action}">${inputs}</form><script>document.getElementById("payu").submit()</script></body></html>`);
+  } catch (error) {
+    res.status(500).send("Could not open PayU.");
+  }
+});
+
+router.post("/v1/payments/payu/callback", async (req, res) => {
+  try {
+    const config = payuConfig();
+    const body = req.body || {};
+    const txnid = cleanText(body.txnid, 40);
+    await ensurePayuCheckoutTable();
+    const found = await query(`SELECT * FROM payu_checkouts WHERE txnid = $1 LIMIT 1`, [txnid]);
+    const row = found.rows[0];
+    const returnUrl = String(row?.return_url || payuReturnUrl("")).replace(/\/$/, "");
+    const expected = responseHash({
+      salt: config.salt,
+      status: String(body.status || ""),
+      key: config.key,
+      txnid,
+      amount: String(body.amount || row?.amount || ""),
+      productinfo: String(body.productinfo || row?.productinfo || ""),
+      firstname: String(body.firstname || row?.firstname || ""),
+      email: String(body.email || row?.email || ""),
+      additionalCharges: body.additionalCharges
+    });
+    const received = String(body.hash || "");
+    const paid = String(body.status || "").toLowerCase() === "success" && received && expected === received;
+    if (row) {
+      await query(
+        `UPDATE payu_checkouts SET status = $2, mihpayid = $3 WHERE txnid = $1`,
+        [txnid, paid ? "success" : "failure", cleanText(body.mihpayid, 40)]
+      );
+    }
+    const target = new URL(returnUrl.includes("/rentals/cart") ? returnUrl : `${returnUrl}/rentals/cart`);
+    target.searchParams.set("payu", paid ? "success" : "failure");
+    target.searchParams.set("txnid", txnid);
+    res.redirect(302, target.toString());
+  } catch {
+    res.status(500).send("PayU could not return to Cropvibe.");
+  }
+});
+
+router.get("/v1/payments/payu/status/:txnid", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    await ensurePayuCheckoutTable();
+    const found = await query(
+      `SELECT txnid, amount, method, status FROM payu_checkouts WHERE txnid = $1 AND user_id = $2 LIMIT 1`,
+      [req.params.txnid, userId]
+    );
+    if (!found.rows[0]) {
+      res.status(404).json({ message: "Payment not found" });
+      return;
+    }
+    res.json({ payment: found.rows[0] });
+  } catch (error) {
+    res.status(500).json({ message: "Could not read the PayU payment", error: error?.message || String(error) });
+  }
 });
 
 async function handleSharePostPage(req, res, sharePath = "reel") {

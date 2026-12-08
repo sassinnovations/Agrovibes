@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { fetchPayUStatus, startPayUCheckout } from "../../api/payments";
 import { bookPublicRental } from "../../api/rentals";
 import { useAuth } from "../../auth/AuthContext";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
@@ -8,6 +9,14 @@ import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
 
 const TIMES = ["6:00 AM", "7:00 AM", "8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"];
+const PAYU_DRAFT = "cropvibe.payu.rental.v1";
+
+const PAYMENT_METHODS = [
+  { id: "upi", title: "UPI", subtitle: "Google Pay, PhonePe, Paytm, BHIM", popular: true, marks: ["Paytm", "GPay", "PhonePe", "BHIM"] },
+  { id: "card", title: "Credit / Debit Cards", subtitle: "Visa, Mastercard, RuPay", popular: false, marks: ["VISA", "MC", "RuPay"] },
+  { id: "netbanking", title: "Net Banking", subtitle: "Major Indian banks", popular: false, marks: ["SBI", "HDFC", "ICICI"] },
+  { id: "wallet", title: "Wallets", subtitle: "Supported wallets, subject to gateway availability", popular: false, marks: ["Paytm", "UPI"] }
+] as const;
 
 function rupee(n: number) {
   return "\u20B9" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -32,10 +41,57 @@ export function RentalCartPage() {
     return savedPlace?.lng ?? user?.locationLng ?? null;
   });
   const [mapOpen, setMapOpen] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<(typeof PAYMENT_METHODS)[number]["id"] | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0), [lines]);
+
+  useEffect(() => {
+    const status = params.get("payu");
+    const txnid = params.get("txnid");
+    if (!token || !status || !txnid) return;
+    let active = true;
+    void (async () => {
+      try {
+        const result = await fetchPayUStatus(token, txnid);
+        if (!active) return;
+        if (result.payment.status !== "success") {
+          setError("PayU did not complete the payment. Your cart is still here.");
+          return;
+        }
+        const raw = sessionStorage.getItem(PAYU_DRAFT);
+        const draft = raw ? (JSON.parse(raw) as { txnid?: string; booked?: boolean; date?: string; time?: string; place?: string; lines?: WebRentalCartLine[]; paymentMethod?: string }) : null;
+        if (!draft || draft.txnid !== txnid || draft.booked || !draft.lines?.length) {
+          setDone("Payment received. Open Rentals to see the booking.");
+          return;
+        }
+        const methodName = PAYMENT_METHODS.find((item) => item.id === draft.paymentMethod)?.title || draft.paymentMethod || "PayU";
+        for (const line of draft.lines) {
+          const title = line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title;
+          await bookPublicRental(token, {
+            listingId: line.listingId,
+            title,
+            category: line.category,
+            location: draft.place || "",
+            date: draft.date || "",
+            note: `Time ${draft.time || ""}. PayU ${methodName}. Txn ${txnid}`
+          });
+        }
+        sessionStorage.setItem(PAYU_DRAFT, JSON.stringify({ ...draft, booked: true }));
+        clearWebRentalCart();
+        if (active) {
+          setLines([]);
+          setDone(`Payment received. Booking created for ${draft.date}.`);
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "The payment could not be confirmed.");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [params, token]);
 
   const clear = () => {
     clearWebRentalCart();
@@ -61,23 +117,36 @@ export function RentalCartPage() {
       setError("Add the location for this booking.");
       return;
     }
+    if (!paymentMethod) {
+      setError("Choose a payment method.");
+      return;
+    }
+    if (subtotal < 1) {
+      setError("PayU needs a total of at least ₹1.");
+      return;
+    }
+    const email = user?.email?.trim() || "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Add an email address on your profile. PayU will not open without one.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      for (const line of lines) {
-        const title = line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title;
-        await bookPublicRental(token, {
-          listingId: line.listingId,
-          title,
-          category: line.category,
-          location: place.trim(),
-          date,
-          note: `Time ${time}`
-        });
-      }
-      clearWebRentalCart();
-      setLines([]);
-      setDone(`Booking created for ${date} at ${time}. Open Rentals to see the status.`);
+      const started = await startPayUCheckout(token, {
+        amount: subtotal,
+        productinfo: lines.map((line) => line.title).join(", "),
+        firstname: user?.fullName?.trim() || "Customer",
+        email,
+        phone: user?.phone || "",
+        method: paymentMethod,
+        returnUrl: window.location.origin
+      });
+      sessionStorage.setItem(
+        PAYU_DRAFT,
+        JSON.stringify({ txnid: started.txnid, date, time, place: place.trim(), lines, paymentMethod, booked: false })
+      );
+      window.location.assign(started.startUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The booking was not saved.");
     } finally {
@@ -197,6 +266,34 @@ export function RentalCartPage() {
             </p>
           </div>
 
+          <section className="cart-pay" aria-label="Choose payment method">
+            <h2>Choose Payment Method</h2>
+            <p>Select your preferred payment option</p>
+            {PAYMENT_METHODS.map((method) => {
+              const selected = paymentMethod === method.id;
+              return (
+                <button
+                  key={method.id}
+                  type="button"
+                  className={selected ? "cart-pay__option is-selected" : "cart-pay__option"}
+                  onClick={() => setPaymentMethod(method.id)}
+                  aria-pressed={selected}
+                >
+                  <span className="cart-pay__marks" aria-hidden>
+                    {method.marks.map((mark) => (
+                      <span key={mark}>{mark}</span>
+                    ))}
+                  </span>
+                  <span className="cart-pay__copy">
+                    <strong>{method.title}</strong>
+                    <small>{method.subtitle}</small>
+                  </span>
+                  {method.popular ? <em>Popular</em> : <span className="cart-pay__radio" />}
+                </button>
+              );
+            })}
+          </section>
+
           <p className="cart-page__disclaimer">
             <strong>*Disclaimer</strong>
             Once you click the "proceed to checkout" button, you can not change date, time & location.
@@ -209,7 +306,7 @@ export function RentalCartPage() {
               <b>{rupee(subtotal)}</b>
             </p>
             <button type="button" onClick={() => void createBooking()} disabled={busy}>
-              {busy ? "Creating…" : "Create Booking"}
+              {busy ? "Opening PayU…" : "Pay & create booking"}
             </button>
           </footer>
         </>

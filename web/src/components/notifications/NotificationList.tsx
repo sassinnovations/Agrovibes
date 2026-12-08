@@ -41,8 +41,9 @@ function profilePath(actorId: number, viewerId?: number | null) {
 
 function postPath(entry: SocialPostActivityNotification) {
   const type = String(entry.type || "");
-  if (type === "provider_kyc_approved") return "/provider";
+  if (type === "provider_kyc_approved" || type.startsWith("rental_listing")) return "/provider";
   if (type === "provider_kyc_rejected" || type === "provider_kyc_submitted") return type === "provider_kyc_submitted" ? "/" : "/provider/join";
+  if (type.startsWith("rental_booking")) return "/rentals";
   if (type === "weather_alert") return "/weather";
   const postId = Number(entry.postId);
   if (!Number.isFinite(postId) || postId <= 0) return profilePath(entry.actorId);

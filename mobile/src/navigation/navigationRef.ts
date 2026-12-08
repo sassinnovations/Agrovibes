@@ -76,11 +76,18 @@ export function navigateToRentalCategory(
   if (!navigationRef.isReady()) return;
   const lat = Number(near?.lat);
   const lng = Number(near?.lng);
-  navigationRef.navigate("RentalCategory", {
+  const params = {
     categoryId,
     location,
     ...(Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : {})
-  });
+  };
+  const root = navigationRef.getRootState();
+  const current = root?.routes?.[root.index ?? 0];
+  if (current?.name === "RentalCategory") {
+    navigationRef.dispatch(StackActions.push("RentalCategory", params));
+    return;
+  }
+  navigationRef.navigate("RentalCategory", params);
 }
 
 export function navigateToRentalCart(location?: string) {

@@ -1,14 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../auth/AuthContext";
 import { LocationMapPicker } from "../../components/LocationMapPicker";
 import type { RootStackParamList } from "../../navigation/rootStackTypes";
 import { useAndroidNestedStackBack } from "../../navigation/useAndroidScreenBack";
-import { fetchRentalListings } from "../../services/api";
+import { fetchPayUStatus, fetchRentalListings, startPayUCheckout } from "../../services/api";
 import { addCustomerBooking } from "../../services/providerWorkflow";
 import { saveCustomerRentalBooking, uploadCustomerBookings } from "./customerRentalBookings";
 import { BookingDateField } from "./BookingDateField";
@@ -17,6 +18,12 @@ import { catalogItemById, RENTAL_CATALOG_SUBS } from "./rentalCatalog";
 import { clearRentalCart, getRentalCart, rememberRentalCartImages, removeRentalCartLine, type RentalCartLine } from "./rentalCart";
 
 const TIMES = ["6:00 AM", "7:00 AM", "8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"];
+const PAYMENT_METHODS = [
+  { id: "upi", title: "UPI", subtitle: "Google Pay, PhonePe, Paytm, BHIM", popular: true, marks: ["Paytm", "GPay", "PhonePe", "BHIM"] },
+  { id: "card", title: "Credit / Debit Cards", subtitle: "Visa, Mastercard, RuPay", popular: false, marks: ["VISA", "MC", "RuPay"] },
+  { id: "netbanking", title: "Net Banking", subtitle: "Major Indian banks", popular: false, marks: ["SBI", "HDFC", "ICICI"] },
+  { id: "wallet", title: "Wallets", subtitle: "Supported wallets, subject to gateway availability", popular: false, marks: ["Paytm", "UPI"] }
+] as const;
 const GREEN = "#178a45";
 const RED = "#e23b3b";
 
@@ -45,9 +52,13 @@ export function RentalCartScreen() {
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [timeOpen, setTimeOpen] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<(typeof PAYMENT_METHODS)[number]["id"] | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+  const [payuUrl, setPayuUrl] = useState("");
+  const [payuTxn, setPayuTxn] = useState("");
+  const paidTxn = useRef("");
 
   useFocusEffect(
     useCallback(() => {
@@ -88,9 +99,56 @@ export function RentalCartScreen() {
       setError("Add the location for this booking.");
       return;
     }
+    if (!paymentMethod) {
+      setError("Choose a payment method.");
+      return;
+    }
+    if (subtotal < 1) {
+      setError("PayU needs a total of at least ₹1.");
+      return;
+    }
+    const email = user?.email?.trim() || "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Add an email address on your profile. PayU will not open without one.");
+      return;
+    }
+    if (!token) {
+      setError("Sign in again, then pay.");
+      return;
+    }
     setError("");
     setBusy(true);
     try {
+      const started = await startPayUCheckout(token, {
+        amount: subtotal,
+        productinfo: lines.map((line) => line.title).join(", "),
+        firstname: user?.fullName?.trim() || "Customer",
+        email,
+        phone: user?.phone || "",
+        method: paymentMethod,
+        returnUrl: "https://www.cropvibe.com"
+      });
+      setPayuTxn(started.txnid);
+      setPayuUrl(started.startUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "PayU did not open.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishPaidBooking = async (txnid: string) => {
+    if (!token || paidTxn.current === txnid) return;
+    const method = PAYMENT_METHODS.find((item) => item.id === paymentMethod);
+    setBusy(true);
+    setError("");
+    try {
+      const result = await fetchPayUStatus(token, txnid);
+      if (result.payment.status !== "success") {
+        setError("PayU did not complete the payment. Your cart is still here.");
+        return;
+      }
+      paidTxn.current = txnid;
       for (const line of lines) {
         const title = line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title;
         await saveCustomerRentalBooking({
@@ -99,7 +157,7 @@ export function RentalCartScreen() {
           category: line.category,
           location: place,
           date,
-          note: `Time ${time}`
+          note: `Time ${time}. PayU ${method?.title || paymentMethod}. Txn ${txnid}`
         });
         await addCustomerBooking({
           listingId: line.listingId,
@@ -111,7 +169,7 @@ export function RentalCartScreen() {
           endTime: "",
           duration: line.option,
           pickupLocation: place,
-          notes: ""
+          notes: `PayU ${method?.title || paymentMethod}`
         });
       }
       await uploadCustomerBookings(token);
@@ -224,6 +282,38 @@ export function RentalCartScreen() {
               </View>
             </View>
 
+            <Text style={styles.payTitle}>Choose Payment Method</Text>
+            <Text style={styles.paySub}>Select your preferred payment option</Text>
+            {PAYMENT_METHODS.map((method) => {
+              const selected = paymentMethod === method.id;
+              return (
+                <Pressable
+                  key={method.id}
+                  style={[styles.payOption, selected ? styles.payOptionOn : null]}
+                  onPress={() => setPaymentMethod(method.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                >
+                  <View style={styles.payMarks}>
+                    {method.marks.map((mark) => (
+                      <Text key={mark} style={styles.payMark}>
+                        {mark}
+                      </Text>
+                    ))}
+                  </View>
+                  <View style={styles.payCopy}>
+                    <Text style={styles.payName}>{method.title}</Text>
+                    <Text style={styles.payHint}>{method.subtitle}</Text>
+                  </View>
+                  {method.popular ? (
+                    <Text style={styles.payPopular}>Popular</Text>
+                  ) : (
+                    <View style={[styles.payRadio, selected ? styles.payRadioOn : null]} />
+                  )}
+                </Pressable>
+              );
+            })}
+
             <Text style={styles.disclaimer}>
               <Text style={styles.disclaimerStar}>*Disclaimer{"\n"}</Text>
               Once you click the "proceed to checkout" button, you can not change date, time & location.
@@ -240,7 +330,7 @@ export function RentalCartScreen() {
             <Text style={styles.subValue}>{rupee(subtotal)}</Text>
           </View>
           <Pressable style={styles.createBtn} onPress={() => void createBooking()} disabled={busy}>
-            {busy ? <ActivityIndicator color="#1a1a1a" /> : <Text style={styles.createText}>Create Booking</Text>}
+            {busy ? <ActivityIndicator color="#1a1a1a" /> : <Text style={styles.createText}>Pay & create booking</Text>}
           </Pressable>
         </View>
       ) : null}
@@ -265,6 +355,26 @@ export function RentalCartScreen() {
         </Pressable>
       </Modal>
 
+      <Modal visible={Boolean(payuUrl)} animationType="slide" onRequestClose={() => setPayuUrl("")}>
+        <SafeAreaView style={styles.payuScreen}>
+          <Pressable style={styles.payuClose} onPress={() => setPayuUrl("")}>
+            <Text style={styles.payuCloseText}>Close</Text>
+          </Pressable>
+          {payuUrl ? (
+            <WebView
+              source={{ uri: payuUrl }}
+              onNavigationStateChange={(nav) => {
+                const url = String(nav.url || "");
+                if (!payuTxn || !url.includes("payu=")) return;
+                setPayuUrl("");
+                if (url.includes("payu=success")) void finishPaidBooking(payuTxn);
+                else setError("PayU did not complete the payment. Your cart is still here.");
+              }}
+            />
+          ) : null}
+        </SafeAreaView>
+      </Modal>
+
       <LocationMapPicker
         open={mapOpen}
         mode="auto"
@@ -285,6 +395,9 @@ export function RentalCartScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#ffffff" },
+  payuScreen: { flex: 1, backgroundColor: "#ffffff" },
+  payuClose: { paddingHorizontal: 16, paddingVertical: 10 },
+  payuCloseText: { color: GREEN, fontSize: 16, fontWeight: "800" },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -372,6 +485,45 @@ const styles = StyleSheet.create({
     marginTop: -8,
     marginHorizontal: 2
   },
+  payTitle: { color: "#1a1a1a", fontSize: 18, fontWeight: "800", marginTop: 8 },
+  paySub: { color: "#6b7280", fontSize: 13, marginTop: 4, marginBottom: 12 },
+  payOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderWidth: 1,
+    borderColor: "#e6e6e6",
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 10
+  },
+  payOptionOn: { borderColor: GREEN },
+  payMarks: { width: 72, flexDirection: "row", flexWrap: "wrap", gap: 4 },
+  payMark: {
+    backgroundColor: "#f3f4f6",
+    color: "#374151",
+    fontSize: 9,
+    fontWeight: "800",
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: "hidden"
+  },
+  payCopy: { flex: 1 },
+  payName: { color: "#1a1a1a", fontSize: 15, fontWeight: "800" },
+  payHint: { color: "#6b7280", fontSize: 12, marginTop: 2 },
+  payPopular: {
+    backgroundColor: "#e8f6ee",
+    color: GREEN,
+    fontSize: 12,
+    fontWeight: "700",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: "hidden"
+  },
+  payRadio: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: "#d1d5db" },
+  payRadioOn: { borderColor: GREEN, backgroundColor: GREEN },
   disclaimer: { color: RED, fontSize: 13, lineHeight: 18, marginTop: 16 },
   disclaimerStar: { fontWeight: "800" },
   error: { color: RED, marginTop: 8, fontSize: 13 },

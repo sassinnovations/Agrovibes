@@ -110,7 +110,7 @@ export function RentalCategoryPage() {
 
   return (
     <section className="rentals-portal">
-      <Link className="rentals-back" to={`/rentals${search}`}>
+      <Link className="rentals-back" to={category ? `/rentals/all${search}` : `/rentals${search}`}>
         Back
       </Link>
       <h2>{category ? category.title : "All rentals"}</h2>
