@@ -409,3 +409,155 @@ a.provider-flow__card {
   opacity: 0.45;
   cursor: default;
 }
+
+.provider-btn--ghost {
+  background: #303132;
+  color: #f8fafc;
+}
+
+.provider-listing__channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.provider-listing__channels button {
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 14px;
+  background: #303132;
+  color: #f8fafc;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.provider-listing__channels button.is-active {
+  background: #c9ff35;
+  color: #111;
+}
+
+.provider-listing__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.provider-listing__eyebrow {
+  margin: 0 0 4px;
+  color: #c9ff35;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.provider-listing__steps {
+  display: flex;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.provider-listing__steps span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #505153;
+}
+
+.provider-listing__steps span.is-on {
+  background: #c9ff35;
+}
+
+.provider-listing__card {
+  background: #303132;
+  border-radius: 16px;
+  padding: 16px;
+  margin-top: 12px;
+}
+
+.provider-listing__card h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+
+.provider-listing__assets {
+  display: grid;
+  gap: 10px;
+}
+
+.provider-listing__asset {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: #262626;
+  color: inherit;
+  padding: 12px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.provider-listing__asset.is-selected {
+  border-color: #c9ff35;
+  box-shadow: inset 0 0 0 1px #c9ff35;
+}
+
+.provider-listing__asset strong {
+  display: block;
+  font-size: 15px;
+}
+
+.provider-listing__asset small {
+  display: block;
+  margin-top: 4px;
+  color: #a8b0b8;
+  font-size: 12px;
+}
+
+.provider-listing__asset em {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid #6b7280;
+  flex: none;
+  font-style: normal;
+}
+
+.provider-listing__asset.is-selected em {
+  border-color: #c9ff35;
+  box-shadow: inset 0 0 0 4px #c9ff35;
+}
+
+.provider-listing textarea {
+  background: #262626;
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 12px;
+  font: inherit;
+  font-weight: 500;
+  resize: vertical;
+  min-height: 84px;
+}
+
+.provider-listing__review {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: #a8b0b8;
+  line-height: 1.45;
+}
+
+.provider-listing__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
