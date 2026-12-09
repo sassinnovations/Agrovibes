@@ -1325,6 +1325,7 @@ export function ProviderNewListingScreen() {
     const listingCategory = selectedAssetMeta?.title || (isService ? "Service" : "Rental");
     const publishedRate = (dailyRate.trim() || (isMachinery ? priceHr.trim() : "")).replace(/,/g, "");
     const publishedUnit = !dailyRate.trim() && isMachinery && priceHr.trim() ? "Hour" : rateUnit;
+    const hadLocalPhoto = Boolean(photos[0]?.uri);
     try {
       await submitListingForApproval({
         title: listingTitle,
@@ -1346,38 +1347,40 @@ export function ProviderNewListingScreen() {
       );
       return;
     }
+    const baseMessage = isSoilTesting
+      ? "Your soil testing service listing was sent to admin for approval."
+      : isFarmConsultancy
+        ? "Your farm consultancy listing was sent to admin for approval."
+        : isMechanic
+          ? "Your mechanic service listing was sent to admin for approval."
+          : isIrrigation
+            ? "Your irrigation service listing was sent to admin for approval."
+            : isDrone
+              ? "Your drone spray listing was sent to admin for approval."
+              : isCropInspection
+                ? "Your crop inspection listing was sent to admin for approval."
+                : isEquipmentRepair
+                  ? "Your equipment repair listing was sent to admin for approval."
+                  : isService
+                    ? "Your service listing was sent to admin for approval."
+                    : isWarehouse
+                      ? "Your warehouse listing was sent to admin for approval."
+                      : isLand
+                        ? "Your land listing was sent to admin for approval."
+                        : isDriver
+                          ? "Your driver listing was sent to admin for approval."
+                          : isLabor
+                            ? "Your labour listing was sent to admin for approval."
+                            : isMachinery
+                              ? "Your machinery listing was sent to admin for approval."
+                              : "Your farm equipment listing was sent to admin for approval.";
     Alert.alert(
       "Listing submitted",
-      isSoilTesting
-        ? "Your soil testing service listing was sent to admin for approval."
-        : isFarmConsultancy
-          ? "Your farm consultancy listing was sent to admin for approval."
-          : isMechanic
-            ? "Your mechanic service listing was sent to admin for approval."
-            : isIrrigation
-              ? "Your irrigation service listing was sent to admin for approval."
-              : isDrone
-                ? "Your drone spray listing was sent to admin for approval."
-                : isCropInspection
-                  ? "Your crop inspection listing was sent to admin for approval."
-                  : isEquipmentRepair
-                    ? "Your equipment repair listing was sent to admin for approval."
-                    : isService
-                      ? "Your service listing was sent to admin for approval."
-                      : isWarehouse
-                        ? "Your warehouse listing was sent to admin for approval."
-                        : isLand
-                          ? "Your land listing was sent to admin for approval."
-                          : isDriver
-                            ? "Your driver listing was sent to admin for approval."
-                            : isLabor
-                              ? "Your labour listing was sent to admin for approval."
-                              : isMachinery
-                                ? "Your machinery listing was sent to admin for approval."
-                                : "Your farm equipment listing was sent to admin for approval.",
-      [
-      { text: "OK", onPress: () => navigation.goBack() }
-    ]);
+      hadLocalPhoto
+        ? `${baseMessage} If photo upload is not configured on the server, the listing may appear without the photo.`
+        : baseMessage,
+      [{ text: "OK", onPress: () => navigation.goBack() }]
+    );
   };
 
   const headerTitle = step === 4 ? "Review & Publish" : "New Listing";

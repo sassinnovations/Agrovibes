@@ -975,8 +975,15 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   };
 
   const liveStartLabel = (n: any) => {
-    if (String(n?.type || "").startsWith("rental_")) {
-      return String(n.commentExcerpt || "").trim() || "Rental update";
+    const type = String(n?.type || "");
+    const note = String(n.commentExcerpt || "").trim();
+    if (
+      type.startsWith("rental_") ||
+      type.includes("listing") ||
+      type.includes("booking") ||
+      /listing (submitted|approved|unpublished)|new booking|booking (approved|declined)|was sent for approval/i.test(note)
+    ) {
+      return note || "Rental update";
     }
     if (
       n.type === "provider_kyc_approved" ||

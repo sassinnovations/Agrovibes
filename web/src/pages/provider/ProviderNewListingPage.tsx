@@ -386,9 +386,19 @@ export function ProviderNewListingPage() {
         return;
       }
       let imageUrl = "";
+      let photoWarning = "";
       if (photoFile) {
-        const uploaded = await uploadImageFile(photoFile);
-        imageUrl = uploaded.url;
+        try {
+          const uploaded = await uploadImageFile(photoFile);
+          imageUrl = uploaded.url;
+        } catch (uploadErr) {
+          const msg = uploadErr instanceof Error ? uploadErr.message : String(uploadErr || "");
+          if (/S3|AWS_|not signed up/i.test(msg)) {
+            photoWarning = "Photo could not be uploaded (S3 is not configured on the server). The listing was still submitted without the photo.";
+          } else {
+            throw uploadErr;
+          }
+        }
       }
       const publishedRate = (dailyRate.trim() || (isMachinery ? priceHr.trim() : "")).replace(/,/g, "");
       const publishedUnit = !dailyRate.trim() && isMachinery && priceHr.trim() ? "Hour" : rateUnit;
@@ -405,7 +415,14 @@ export function ProviderNewListingPage() {
         radiusKm: Number(radiusKm) || 10
       });
       if (imageUrl && created.listing?.id) saveListingImage(created.listing.id, imageUrl);
-      else if (photo && created.listing?.id) saveListingImage(created.listing.id, photo);
+      else if (!photoWarning && photo && created.listing?.id) saveListingImage(created.listing.id, photo);
+      if (photoWarning) {
+        setError(photoWarning);
+        window.setTimeout(() => {
+          navigate(channel === "Services" ? "/provider/services" : "/provider/rental");
+        }, 1800);
+        return;
+      }
       navigate(channel === "Services" ? "/provider/services" : "/provider/rental");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The listing was not sent to admin.");

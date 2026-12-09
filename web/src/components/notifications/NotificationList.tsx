@@ -41,10 +41,19 @@ function profilePath(actorId: number, viewerId?: number | null) {
 
 function postPath(entry: SocialPostActivityNotification) {
   const type = String(entry.type || "");
-  if (type === "provider_kyc_approved" || type.startsWith("rental_listing")) return "/provider";
+  if (
+    type === "provider_kyc_approved" ||
+    type.startsWith("rental_listing") ||
+    type.includes("listing")
+  ) {
+    return "/provider";
+  }
   if (type === "provider_kyc_rejected" || type === "provider_kyc_submitted") return type === "provider_kyc_submitted" ? "/" : "/provider/join";
-  if (type.startsWith("rental_booking")) return "/rentals";
+  if (type.startsWith("rental_booking") || type.includes("booking")) return "/rentals";
   if (type === "weather_alert") return "/weather";
+  const excerpt = String(entry.commentExcerpt || "");
+  if (/listing (submitted|approved)|was sent for approval/i.test(excerpt)) return "/provider";
+  if (/new booking|booking (approved|declined)/i.test(excerpt)) return "/rentals";
   const postId = Number(entry.postId);
   if (!Number.isFinite(postId) || postId <= 0) return profilePath(entry.actorId);
   if (entry.postIsReel || String(entry.type || "").startsWith("live_")) return `/watch/${postId}`;

@@ -44,3 +44,13 @@ export function removeWebRentalCartLine(listingId: string) {
   writeWebRentalCart(next);
   return next;
 }
+
+export function setWebRentalCartQuantity(listingId: string, quantity: number) {
+  const count = Math.max(0, Math.floor(Number(quantity) || 0));
+  const next =
+    count <= 0
+      ? readWebRentalCart().filter((item) => item.listingId !== listingId)
+      : readWebRentalCart().map((item) => (item.listingId === listingId ? { ...item, quantity: count } : item));
+  writeWebRentalCart(next);
+  return next;
+}

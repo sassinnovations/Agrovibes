@@ -109,9 +109,13 @@ export function RentalCategoryScreen() {
   const nearLat = Number.isFinite(Number(route.params?.lat)) ? Number(route.params?.lat) : Number(user?.locationLat);
   const nearLng = Number.isFinite(Number(route.params?.lng)) ? Number(route.params?.lng) : Number(user?.locationLng);
   const category = rentalCategoryById(route.params?.categoryId || "");
+  const routeSub = String(route.params?.sub || "").trim();
   const { width } = useWindowDimensions();
   const subs = category ? RENTAL_CATALOG_SUBS[category.id] ?? [] : [];
-  const [activeSub, setActiveSub] = useState(subs[0]?.id ?? "");
+  const [activeSub, setActiveSub] = useState(() => {
+    if (routeSub && subs.some((item) => item.id === routeSub)) return routeSub;
+    return subs[0]?.id ?? "";
+  });
   const [selected, setSelected] = useState<RentalCatalogItem | null>(null);
   const [option, setOption] = useState("");
   const [quantity, setQuantity] = useState(0);
@@ -141,9 +145,11 @@ export function RentalCategoryScreen() {
   );
 
   useEffect(() => {
-    setActiveSub(subs[0]?.id ?? "");
+    const next =
+      routeSub && subs.some((item) => item.id === routeSub) ? routeSub : subs[0]?.id ?? "";
+    setActiveSub(next);
     setSelected(null);
-  }, [category?.id]);
+  }, [category?.id, routeSub]);
 
   const items = useMemo(() => {
     if (!category) return [];

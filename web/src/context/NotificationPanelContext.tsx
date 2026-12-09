@@ -95,7 +95,13 @@ function activityLabel(entry: SocialPostActivityNotification) {
   if (entry.type === "live_start" || entry.type === "live_scheduled" || entry.type === "live_reminder") {
     return `${name} started live`;
   }
-  if (String(entry.type || "").startsWith("rental_")) {
+  const type = String(entry.type || "");
+  if (
+    type.startsWith("rental_") ||
+    type.includes("listing") ||
+    type.includes("booking") ||
+    /listing (submitted|approved|unpublished)|new booking|booking (approved|declined)|was sent for approval/i.test(note)
+  ) {
     return note || "Rental update";
   }
   return `${name} liked your ${kind}`;

@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import React, { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../auth/AuthContext";
@@ -15,7 +15,14 @@ import { saveCustomerRentalBooking, uploadCustomerBookings } from "./customerRen
 import { BookingDateField } from "./BookingDateField";
 import { portalCategoryForListing } from "./rentalCategories";
 import { catalogItemById, RENTAL_CATALOG_SUBS } from "./rentalCatalog";
-import { clearRentalCart, getRentalCart, rememberRentalCartImages, removeRentalCartLine, type RentalCartLine } from "./rentalCart";
+import {
+  clearRentalCart,
+  getRentalCart,
+  rememberRentalCartImages,
+  removeRentalCartLine,
+  updateRentalCartQuantity,
+  type RentalCartLine
+} from "./rentalCart";
 
 const TIMES = ["6:00 AM", "7:00 AM", "8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"];
 const PAYMENT_METHODS = [
@@ -33,6 +40,10 @@ function rupee(n: number) {
 
 function lineKey(line: RentalCartLine) {
   return `${line.listingId}|${line.option}`;
+}
+
+function isEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
 export function RentalCartScreen() {
@@ -53,6 +64,7 @@ export function RentalCartScreen() {
   const [time, setTime] = useState("");
   const [timeOpen, setTimeOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<(typeof PAYMENT_METHODS)[number]["id"] | "">("");
+  const [payEmail, setPayEmail] = useState(() => (isEmail(user?.email || "") ? String(user?.email).trim() : ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
@@ -107,9 +119,9 @@ export function RentalCartScreen() {
       setError("PayU needs a total of at least ₹1.");
       return;
     }
-    const email = user?.email?.trim() || "";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setError("Add an email address on your profile. PayU will not open without one.");
+    const email = payEmail.trim();
+    if (!isEmail(email)) {
+      setError("Enter a valid email for PayU, such as name@gmail.com.");
       return;
     }
     if (!token) {
@@ -213,12 +225,32 @@ export function RentalCartScreen() {
           const categoryId = portalCategoryForListing(line.category, line.title);
           const fallback = RENTAL_CATALOG_SUBS[categoryId]?.[0]?.image ?? RENTAL_CATALOG_SUBS.machinery[0].image;
           const photo = uploaded ? { uri: uploaded } : catalog?.image ?? fallback;
-          const title = line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title;
           return (
             <View key={lineKey(line)} style={styles.itemCard}>
               <View style={styles.itemCopy}>
-                <Text style={styles.itemTitle}>{title}</Text>
+                <Text style={styles.itemTitle}>{line.title}</Text>
                 <Text style={styles.itemPrice}>{rupee(line.unitPrice * line.quantity)}</Text>
+                <View style={styles.qtyRow}>
+                  <Pressable
+                    style={styles.qtyBtn}
+                    onPress={() => {
+                      void updateRentalCartQuantity(line.listingId, line.option, line.quantity - 1).then(setLines);
+                    }}
+                    accessibilityLabel={`Decrease ${line.title}`}
+                  >
+                    <Text style={styles.qtyBtnText}>−</Text>
+                  </Pressable>
+                  <Text style={styles.qtyValue}>{line.quantity}</Text>
+                  <Pressable
+                    style={styles.qtyBtn}
+                    onPress={() => {
+                      void updateRentalCartQuantity(line.listingId, line.option, line.quantity + 1).then(setLines);
+                    }}
+                    accessibilityLabel={`Increase ${line.title}`}
+                  >
+                    <Text style={styles.qtyBtnText}>+</Text>
+                  </Pressable>
+                </View>
               </View>
               <Image source={photo} style={styles.photo} resizeMode="cover" />
               <Pressable
@@ -281,6 +313,21 @@ export function RentalCartScreen() {
                 ))}
               </View>
             </View>
+
+            <Text style={styles.payTitle}>Email for PayU</Text>
+            <TextInput
+              value={payEmail}
+              onChangeText={setPayEmail}
+              placeholder="name@gmail.com"
+              placeholderTextColor="#8d8d8d"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.emailInput}
+            />
+            {!isEmail(payEmail) ? (
+              <Text style={styles.error}>PayU needs an email. Your profile may have a mobile number there instead.</Text>
+            ) : null}
 
             <Text style={styles.payTitle}>Choose Payment Method</Text>
             <Text style={styles.paySub}>Select your preferred payment option</Text>
@@ -431,6 +478,19 @@ const styles = StyleSheet.create({
   itemCopy: { flex: 1 },
   itemTitle: { color: "#1a1a1a", fontSize: 16, fontWeight: "800" },
   itemPrice: { color: GREEN, fontSize: 16, fontWeight: "800", marginTop: 6 },
+  qtyRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
+  qtyBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#d7d7d7",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#fff"
+  },
+  qtyBtnText: { color: "#1a1a1a", fontSize: 18, fontWeight: "800" },
+  qtyValue: { minWidth: 20, textAlign: "center", color: "#1a1a1a", fontWeight: "800" },
   photo: { width: 72, height: 72, borderRadius: 12, backgroundColor: "#f3f4f6" },
   split: {
     flexDirection: "row",
@@ -487,6 +547,17 @@ const styles = StyleSheet.create({
   },
   payTitle: { color: "#1a1a1a", fontSize: 18, fontWeight: "800", marginTop: 8 },
   paySub: { color: "#6b7280", fontSize: 13, marginTop: 4, marginBottom: 12 },
+  emailInput: {
+    marginTop: 8,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: "#e6e6e6",
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    color: "#1a1a1a",
+    fontSize: 15
+  },
   payOption: {
     flexDirection: "row",
     alignItems: "center",

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { bookPublicRental, fetchPublicRentals, type PublicRentalListing } from "../../api/rentals";
 import { useAuth } from "../../auth/AuthContext";
-import { portalCategoryForListing, RENTAL_CATEGORIES, rentalCategoryById } from "./rentalCatalog";
+import { machinerySubForListing, portalCategoryForListing, RENTAL_CATEGORIES, rentalCategoryById } from "./rentalCatalog";
 import { addWebRentalCart } from "./rentalCart";
 import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
@@ -21,6 +21,7 @@ export function RentalCategoryPage() {
   const [params] = useSearchParams();
   const savedPlace = readRentalPlace();
   const location = params.get("location") || savedPlace?.label || user?.locationLabel?.trim() || "Add location";
+  const machinerySub = String(params.get("sub") || "").trim().toLowerCase();
   const nearLat = Number(params.get("lat"));
   const nearLng = Number(params.get("lng"));
   const lat = Number.isFinite(nearLat) ? nearLat : savedPlace?.lat ?? user?.locationLat;
@@ -32,6 +33,7 @@ export function RentalCategoryPage() {
       next.set("lat", String(lat));
       next.set("lng", String(lng));
     }
+    if (machinerySub) next.set("sub", machinerySub);
     const query = next.toString();
     return query ? `?${query}` : "";
   })();
@@ -71,8 +73,14 @@ export function RentalCategoryPage() {
 
   const listings = useMemo(() => {
     if (!category) return rows;
-    return rows.filter((row) => portalCategoryForListing(row.category, row.title) === category.id);
-  }, [category, rows]);
+    return rows.filter((row) => {
+      if (portalCategoryForListing(row.category, row.title) !== category.id) return false;
+      if (category.id === "machinery" && machinerySub) {
+        return machinerySubForListing(row.category, row.title) === machinerySub;
+      }
+      return true;
+    });
+  }, [category, machinerySub, rows]);
 
   const book = async (row: PublicRentalListing) => {
     if (!token) {
@@ -113,7 +121,17 @@ export function RentalCategoryPage() {
       <Link className="rentals-back" to={category ? `/rentals/all${search}` : `/rentals${search}`}>
         Back
       </Link>
-      <h2>{category ? category.title : "All rentals"}</h2>
+      <h2>
+        {category
+          ? machinerySub === "tractors"
+            ? "Tractors"
+            : machinerySub === "harvesters"
+              ? "Harvesters"
+              : machinerySub === "implements"
+                ? "Implements"
+                : category.title
+          : "All rentals"}
+      </h2>
       <p className="rentals-note">{category ? category.blurb : location}</p>
       {error ? <p className="rentals-error">{error}</p> : null}
       {notice ? <p className="rentals-note">{notice}</p> : null}

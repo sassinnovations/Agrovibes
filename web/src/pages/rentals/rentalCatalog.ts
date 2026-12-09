@@ -118,3 +118,25 @@ export function portalCategoryForListing(category: string, title: string) {
   if (text.includes("warehouse") || text.includes("godown") || text.includes("cold storage") || text.includes("storage")) return "warehouse";
   return "machinery";
 }
+
+/** Machinery explore tiles: tractors / harvesters / implements. */
+export function machinerySubForListing(category: string, title: string) {
+  const text = `${category} ${title}`.toLowerCase();
+  if (/\bused\b|refurbished|second[- ]hand/.test(text)) return "used";
+  if (text.includes("harvest")) return "harvesters";
+  if (text.includes("tractor") || text.includes("rotavator") || text.includes("plough") || text.includes("thresher")) {
+    return "tractors";
+  }
+  if (
+    text.includes("implement") ||
+    text.includes("drill") ||
+    text.includes("sprayer") ||
+    text.includes("pump") ||
+    text.includes("tool") ||
+    text.includes("cutter") ||
+    text.includes("farm equipment")
+  ) {
+    return "implements";
+  }
+  return "implements";
+}

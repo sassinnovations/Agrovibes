@@ -71,15 +71,17 @@ export function navigateToUserSearch() {
 export function navigateToRentalCategory(
   categoryId: string,
   location: string,
-  near?: { lat?: number | null; lng?: number | null }
+  near?: { lat?: number | null; lng?: number | null; sub?: string }
 ) {
   if (!navigationRef.isReady()) return;
   const lat = Number(near?.lat);
   const lng = Number(near?.lng);
+  const sub = String(near?.sub || "").trim();
   const params = {
     categoryId,
     location,
-    ...(Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : {})
+    ...(Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : {}),
+    ...(sub ? { sub } : {})
   };
   const root = navigationRef.getRootState();
   const current = root?.routes?.[root.index ?? 0];

@@ -30,10 +30,10 @@ const SHORTCUTS = [
 ];
 
 const EXPLORE = [
-  { id: "machinery", title: "Tractors", image: RED_TRACTOR },
-  { id: "machinery-harvesters", categoryId: "machinery", title: "Harvesters", image: HARVESTER },
-  { id: "machinery-implements", categoryId: "machinery", title: "Implements", image: IMPLEMENT },
-  { id: "drone", title: "Drones", image: DRONE }
+  { id: "tractors", categoryId: "machinery", sub: "tractors", title: "Tractors", image: RED_TRACTOR },
+  { id: "harvesters", categoryId: "machinery", sub: "harvesters", title: "Harvesters", image: HARVESTER },
+  { id: "implements", categoryId: "machinery", sub: "implements", title: "Implements", image: IMPLEMENT },
+  { id: "drone", categoryId: "drone", title: "Drones", image: DRONE }
 ];
 
 export function RentalBookingsPortalScreen() {
@@ -79,7 +79,8 @@ export function RentalBookingsPortalScreen() {
   );
 
   const near = { lat: locationLat, lng: locationLng };
-  const openCategory = (categoryId: string) => navigateToRentalCategory(categoryId, location, near);
+  const openCategory = (categoryId: string, sub?: string) =>
+    navigateToRentalCategory(categoryId, location, { ...near, sub });
   const cards = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return EXPLORE;
@@ -194,7 +195,12 @@ export function RentalBookingsPortalScreen() {
             <Pressable
               key={item.id}
               style={styles.photoCard}
-              onPress={() => openCategory("categoryId" in item ? item.categoryId : item.id)}
+              onPress={() =>
+                openCategory(
+                  "categoryId" in item ? item.categoryId : item.id,
+                  "sub" in item ? item.sub : undefined
+                )
+              }
               accessibilityRole="button"
               accessibilityLabel={item.title}
             >

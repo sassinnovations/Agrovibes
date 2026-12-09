@@ -4,7 +4,13 @@ import { fetchPayUStatus, startPayUCheckout } from "../../api/payments";
 import { bookPublicRental } from "../../api/rentals";
 import { useAuth } from "../../auth/AuthContext";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
-import { clearWebRentalCart, readWebRentalCart, removeWebRentalCartLine, type WebRentalCartLine } from "./rentalCart";
+import {
+  clearWebRentalCart,
+  readWebRentalCart,
+  removeWebRentalCartLine,
+  setWebRentalCartQuantity,
+  type WebRentalCartLine
+} from "./rentalCart";
 import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
 
@@ -20,6 +26,10 @@ const PAYMENT_METHODS = [
 
 function rupee(n: number) {
   return "\u20B9" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function isEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
 export function RentalCartPage() {
@@ -40,12 +50,18 @@ export function RentalCartPage() {
     if (Number.isFinite(value)) return value;
     return savedPlace?.lng ?? user?.locationLng ?? null;
   });
+  const profileEmail = isEmail(user?.email || "") ? String(user?.email).trim() : "";
+  const [payEmail, setPayEmail] = useState(profileEmail);
   const [mapOpen, setMapOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<(typeof PAYMENT_METHODS)[number]["id"] | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0), [lines]);
+
+  useEffect(() => {
+    if (profileEmail && !payEmail) setPayEmail(profileEmail);
+  }, [payEmail, profileEmail]);
 
   useEffect(() => {
     const status = params.get("payu");
@@ -125,9 +141,9 @@ export function RentalCartPage() {
       setError("PayU needs a total of at least ₹1.");
       return;
     }
-    const email = user?.email?.trim() || "";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setError("Add an email address on your profile. PayU will not open without one.");
+    const email = payEmail.trim();
+    if (!isEmail(email)) {
+      setError("Enter a valid email for PayU, such as name@gmail.com.");
       return;
     }
     setBusy(true);
@@ -176,8 +192,25 @@ export function RentalCartPage() {
       {lines.map((line) => (
         <article key={line.listingId} className="cart-page__item">
           <div>
-            <strong>{line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title}</strong>
+            <strong>{line.title}</strong>
             <em>{rupee(line.unitPrice * line.quantity)}</em>
+            <div className="cart-page__qty">
+              <button
+                type="button"
+                aria-label={`Decrease ${line.title}`}
+                onClick={() => setLines(setWebRentalCartQuantity(line.listingId, line.quantity - 1))}
+              >
+                −
+              </button>
+              <span>{line.quantity}</span>
+              <button
+                type="button"
+                aria-label={`Increase ${line.title}`}
+                onClick={() => setLines(setWebRentalCartQuantity(line.listingId, line.quantity + 1))}
+              >
+                +
+              </button>
+            </div>
           </div>
           {line.imageUrl ? <img src={line.imageUrl} alt="" /> : <span className="cart-page__photo" />}
           <button
@@ -265,6 +298,20 @@ export function RentalCartPage() {
               <b>{rupee(subtotal)}</b>
             </p>
           </div>
+
+          <label className="cart-page__email">
+            Email for PayU
+            <input
+              type="email"
+              value={payEmail}
+              onChange={(event) => setPayEmail(event.target.value)}
+              placeholder="name@gmail.com"
+              autoComplete="email"
+            />
+          </label>
+          {!isEmail(payEmail) ? (
+            <p className="cart-page__email-hint">PayU needs an email. Your profile may have a mobile number there instead.</p>
+          ) : null}
 
           <section className="cart-pay" aria-label="Choose payment method">
             <h2>Choose Payment Method</h2>

@@ -102,13 +102,14 @@ export function RentalsPortalPage() {
     if (!needle) return EXPLORE;
     return EXPLORE.filter((item) => item.title.toLowerCase().includes(needle));
   }, [query]);
-  const place = (categoryId: string) => {
+  const place = (categoryId: string, sub?: string) => {
     const params = new URLSearchParams();
     if (location && location !== "Add location") params.set("location", location);
     if (lat != null && lng != null) {
       params.set("lat", String(lat));
       params.set("lng", String(lng));
     }
+    if (sub) params.set("sub", sub);
     const search = params.toString();
     return `/rentals/${categoryId}${search ? `?${search}` : ""}`;
   };
@@ -203,7 +204,11 @@ export function RentalsPortalPage() {
       {cards.length === 0 ? <p className="rentals-note">No rentals match that search.</p> : null}
       <div className="rentals-photos">
         {cards.map((item) => (
-          <Link key={item.id} className="rentals-photo" to={place(item.categoryId)}>
+          <Link
+            key={item.id}
+            className="rentals-photo"
+            to={place(item.categoryId, item.categoryId === "machinery" ? item.id : undefined)}
+          >
             <img src={item.image} alt="" />
             <span>{item.title}</span>
           </Link>

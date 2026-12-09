@@ -43,8 +43,8 @@ const greenhouse = require("../../../assets/market/greenhouse.png");
 export const RENTAL_CATALOG_SUBS: Record<string, RentalCatalogSub[]> = {
   machinery: [
     { id: "tractors", label: "Tractors", image: tractor },
-    { id: "tools", label: "Tools", image: equipment },
-    { id: "used", label: "Used", image: usedGear }
+    { id: "harvesters", label: "Harvesters", image: equipment },
+    { id: "implements", label: "Implements", image: usedGear }
   ],
   land: [
     { id: "farmland", label: "Farmland", image: crop },
@@ -77,8 +77,22 @@ export function rentalSubCategoryForListing(category: string, title: string, por
   const text = `${category} ${title}`.toLowerCase();
   if (portalCategoryId === "machinery") {
     if (/\bused\b|refurbished|second[- ]hand/.test(text)) return "used";
-    if (text.includes("tractor") || text.includes("harvester")) return "tractors";
-    return "tools";
+    if (text.includes("harvest")) return "harvesters";
+    if (text.includes("tractor") || text.includes("rotavator") || text.includes("plough") || text.includes("thresher")) {
+      return "tractors";
+    }
+    if (
+      text.includes("implement") ||
+      text.includes("drill") ||
+      text.includes("sprayer") ||
+      text.includes("pump") ||
+      text.includes("tool") ||
+      text.includes("cutter") ||
+      text.includes("farm equipment")
+    ) {
+      return "implements";
+    }
+    return "implements";
   }
   return RENTAL_CATALOG_SUBS[portalCategoryId]?.[0]?.id ?? "all";
 }
@@ -123,7 +137,7 @@ export const RENTAL_CATALOG: RentalCatalogItem[] = [
   {
     id: "rotavator",
     categoryId: "machinery",
-    subCategoryId: "tools",
+    subCategoryId: "implements",
     title: "Rotavator",
     subtitle: "5 ft | Fits 35 HP and above",
     detail: "Gear-drive rotavator for seed-bed preparation.",
@@ -140,7 +154,7 @@ export const RENTAL_CATALOG: RentalCatalogItem[] = [
   {
     id: "power-tiller",
     categoryId: "machinery",
-    subCategoryId: "tools",
+    subCategoryId: "implements",
     title: "Power tiller",
     subtitle: "13 HP | Diesel",
     detail: "Walk-behind tiller for vegetable beds and orchard rows.",
@@ -157,7 +171,7 @@ export const RENTAL_CATALOG: RentalCatalogItem[] = [
   {
     id: "used-tractor",
     categoryId: "machinery",
-    subCategoryId: "used",
+    subCategoryId: "tractors",
     title: "Used tractor",
     subtitle: "Checked | Short hire",
     detail: "Refurbished tractor for a short job when a new machine is not needed.",

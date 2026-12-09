@@ -398,8 +398,14 @@ export async function submitListingForApproval(input: {
   }
   let imageUrl = /^https?:\/\//i.test(String(input.imageUri || "")) ? String(input.imageUri) : "";
   if (input.imageUri && !imageUrl) {
-    const uploaded = await uploadImageFile(input.imageUri);
-    imageUrl = uploaded.url;
+    try {
+      const uploaded = await uploadImageFile(input.imageUri);
+      imageUrl = uploaded.url;
+    } catch (uploadErr) {
+      const msg = uploadErr instanceof Error ? uploadErr.message : String(uploadErr || "");
+      if (!/S3|AWS_|not signed up/i.test(msg)) throw uploadErr;
+      // Listing can still go for approval without a hosted photo when S3 is missing.
+    }
   }
   const dailyRate = listingAmount(input.dailyRate);
   const created = await submitProviderListing(input.token, {
