@@ -10972,12 +10972,48 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       pg: method?.pg || "",
       enforce_paymethod: method?.enforce || ""
     };
+    const escapeAttr = (value) =>
+      String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;");
     const inputs = Object.entries(fields)
       .filter(([, value]) => value)
-      .map(([name, value]) => `<input type="hidden" name="${name}" value="${String(value).replace(/"/g, "&quot;")}" />`)
+      .map(([name, value]) => `<input type="hidden" name="${escapeAttr(name)}" value="${escapeAttr(value)}" />`)
       .join("");
-    res.set("Content-Type", "text/html; charset=utf-8");
-    res.send(`<!DOCTYPE html><html><body><p>Opening PayU ${config.live ? "live" : "test"} checkout…</p><form id="payu" method="post" action="${config.action}">${inputs}</form><script>document.getElementById("payu").submit()</script></body></html>`);
+    // Helmet CSP blocks inline scripts by default, which left this page stuck on "Opening…".
+    res.set({
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action https://test.payu.in https://secure.payu.in; base-uri 'none'"
+    });
+    res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PayU Checkout</title>
+  <style>
+    body{font-family:system-ui,sans-serif;background:#fff;color:#111;padding:24px;text-align:center}
+    button{margin-top:16px;padding:12px 18px;border:0;border-radius:12px;background:#178a45;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+    p{margin:8px 0;color:#444}
+  </style>
+</head>
+<body>
+  <p>Opening PayU ${config.live ? "live" : "test"} checkout…</p>
+  <p>If nothing happens, tap Continue.</p>
+  <form id="payu" method="post" action="${config.action}">
+    ${inputs}
+    <button type="submit">Continue to PayU</button>
+  </form>
+  <script>
+    (function () {
+      var form = document.getElementById("payu");
+      if (form) form.submit();
+    })();
+  </script>
+</body>
+</html>`);
   } catch (error) {
     res.status(500).send("Could not open PayU.");
   }
