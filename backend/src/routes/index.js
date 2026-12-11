@@ -12778,24 +12778,38 @@ router.get("/v1/provider/kyc/status", authRequired, async (req, res) => {
       res.status(401).json({ message: "Invalid auth session" });
       return;
     }
-    const result = await query(
-      `
-      SELECT
-        id,
-        status,
-        created_at AS "submittedAt",
-        reviewed_at AS "reviewedAt",
-        admin_note AS "adminNote"
-      FROM provider_kyc_submissions
-      WHERE user_id = $1 AND status <> 'superseded'
-      ORDER BY created_at DESC
-      LIMIT 1
-      `,
-      [userId]
-    );
+    const [result, bank] = await Promise.all([
+      query(
+        `
+        SELECT
+          id,
+          status,
+          created_at AS "submittedAt",
+          reviewed_at AS "reviewedAt",
+          admin_note AS "adminNote"
+        FROM provider_kyc_submissions
+        WHERE user_id = $1 AND status <> 'superseded'
+        ORDER BY created_at DESC
+        LIMIT 1
+        `,
+        [userId]
+      ),
+      providerKycIdentity.getProviderBankStatus(userId).catch(() => ({
+        bankVerified: false,
+        bankLast4: null,
+        bankIfsc: null,
+        bankHolderName: null
+      }))
+    ]);
     const row = result.rows[0];
+    const bankFields = {
+      bankVerified: Boolean(bank?.bankVerified),
+      bankLast4: bank?.bankLast4 || null,
+      bankIfsc: bank?.bankIfsc || null,
+      bankHolderName: bank?.bankHolderName || null
+    };
     if (!row) {
-      res.json({ status: "not_submitted", submission: null });
+      res.json({ status: "not_submitted", submission: null, ...bankFields });
       return;
     }
     res.json({
@@ -12806,7 +12820,8 @@ router.get("/v1/provider/kyc/status", authRequired, async (req, res) => {
         submitted: row.submittedAt ? new Date(row.submittedAt).toISOString() : null,
         reviewedAt: row.reviewedAt ? new Date(row.reviewedAt).toISOString() : null,
         adminNote: row.adminNote || null
-      }
+      },
+      ...bankFields
     });
   } catch (error) {
     res.status(500).json({ message: "Failed to load KYC status", error: error?.message || String(error) });

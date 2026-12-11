@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet } from "react-router-dom";
-import { fetchProviderKycStatus } from "../../api/providerKyc";
+import { fetchProviderKycStatus, fetchProviderListings, isProviderBankReady } from "../../api/providerKyc";
 import { useAuth } from "../../auth/AuthContext";
 import { readSavedBank } from "./ProviderBankPage";
 
@@ -18,14 +18,26 @@ export function RequireProviderBank() {
       return;
     }
     let active = true;
-    void fetchProviderKycStatus(token)
-      .then((kyc) => {
+    void (async () => {
+      try {
+        const kyc = await fetchProviderKycStatus(token);
         if (!active) return;
-        setGate(String(kyc.status).toLowerCase() === "approved" ? "bank" : "overview");
-      })
-      .catch(() => {
+        if (isProviderBankReady(kyc)) {
+          setGate("allow");
+          return;
+        }
+        if (String(kyc.status).toLowerCase() !== "approved") {
+          setGate("overview");
+          return;
+        }
+        // Already listed equipment — don't block dashboard if browser storage was cleared.
+        const listed = await fetchProviderListings(token).catch(() => ({ listings: [] as unknown[] }));
+        if (!active) return;
+        setGate((listed.listings || []).length > 0 ? "allow" : "bank");
+      } catch {
         if (active) setGate("overview");
-      });
+      }
+    })();
     return () => {
       active = false;
     };

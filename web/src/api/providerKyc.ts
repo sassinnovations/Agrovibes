@@ -223,7 +223,26 @@ export async function createProviderRazorpayAccount(
 export async function fetchProviderKycStatus(token: string) {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/kyc/status`, token)) as {
     status: "not_submitted" | "pending" | "approved" | "rejected" | string;
+    bankVerified?: boolean;
+    bankLast4?: string | null;
+    bankIfsc?: string | null;
+    bankHolderName?: string | null;
+    submission?: {
+      id: number;
+      status: string;
+      submitted?: string | null;
+      reviewedAt?: string | null;
+      adminNote?: string | null;
+    } | null;
   };
+}
+
+/** True when local storage has a bank or the server already verified one. */
+export function isProviderBankReady(
+  kyc: { bankVerified?: boolean } | null | undefined,
+  localAccountNumber?: string | null
+) {
+  return Boolean(localAccountNumber) || Boolean(kyc?.bankVerified);
 }
 
 export async function fetchProviderEquipment(token: string) {

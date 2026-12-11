@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchProviderKycStatus, fetchProviderListings } from "../../api/providerKyc";
+import { fetchProviderKycStatus, fetchProviderListings, isProviderBankReady } from "../../api/providerKyc";
 import { readSavedBank } from "../../pages/provider/ProviderBankPage";
 
 export type ProviderJourneyKind = "not_submitted" | "pending" | "rejected" | "approved" | "active";
@@ -66,7 +66,17 @@ export function useProviderJourney(token: string | null) {
         const kyc = await fetchProviderKycStatus(token);
         const status = String(kyc.status || "not_submitted").toLowerCase();
         if (status === "approved") {
-          if (!readSavedBank()?.accountNumber) {
+          try {
+            const listed = await fetchProviderListings(token);
+            const count = (listed.listings || []).length;
+            if (count > 0) {
+              if (active) setJourney(activeProvider);
+              return;
+            }
+          } catch {
+            /* fall through */
+          }
+          if (!isProviderBankReady(kyc, readSavedBank()?.accountNumber)) {
             if (active) {
               setJourney({
                 ...approved,
@@ -78,13 +88,7 @@ export function useProviderJourney(token: string | null) {
             }
             return;
           }
-          try {
-            const listed = await fetchProviderListings(token);
-            const count = (listed.listings || []).length;
-            if (active) setJourney(count > 0 ? activeProvider : approved);
-          } catch {
-            if (active) setJourney(approved);
-          }
+          if (active) setJourney(approved);
           return;
         }
         if (!active) return;

@@ -50,12 +50,18 @@ export function ProviderBankPage() {
   const [bankName, setBankName] = useState("");
   const [bankBranch, setBankBranch] = useState("");
 
+  const [serverBankVerified, setServerBankVerified] = useState(false);
+
   useEffect(() => {
     if (!token) return;
     let active = true;
     void fetchProviderKycStatus(token)
       .then((kyc) => {
-        if (active) setApproved(kyc.status === "approved");
+        if (!active) return;
+        setApproved(kyc.status === "approved");
+        setServerBankVerified(Boolean(kyc.bankVerified));
+        if (kyc.bankVerified && kyc.bankHolderName) setHolderName(kyc.bankHolderName);
+        if (kyc.bankVerified && kyc.bankIfsc) setIfsc(kyc.bankIfsc);
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : "Could not load provider setup.");
@@ -150,12 +156,24 @@ export function ProviderBankPage() {
       <Link className="provider-back" to="/provider">
         Back
       </Link>
-      <h1>Add Bank Account</h1>
+      <h1>{serverBankVerified || savedBank ? "Bank Account" : "Add Bank Account"}</h1>
       {!ready ? <p>Loading…</p> : null}
       {ready && !approved ? (
         <p className="provider-note">Admin approval is required before a bank account can be added.</p>
       ) : null}
-      {ready && approved ? (
+      {ready && approved && (serverBankVerified || savedBank) ? (
+        <div className="provider-bank">
+          <p className="provider-note">
+            Bank account verified
+            {holderName ? ` for ${holderName}` : ""}
+            {ifsc ? ` · ${ifsc}` : ""}.
+          </p>
+          <button type="button" onClick={() => navigate("/provider/listings")}>
+            Continue to listings
+          </button>
+        </div>
+      ) : null}
+      {ready && approved && !serverBankVerified && !savedBank ? (
         <form
           className="provider-bank"
           onSubmit={(event) => {

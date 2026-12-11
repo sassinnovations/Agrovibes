@@ -30,10 +30,8 @@ export function ProviderListingScreen() {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [synced, draft] = await Promise.all([
-        syncProviderRegistrationFromApi(token),
-        getProviderRegistrationDraft()
-      ]);
+      const synced = await syncProviderRegistrationFromApi(token);
+      const draft = await getProviderRegistrationDraft();
       const hasBank = Boolean(draft?.bankVerified);
       setRegistrationStatus(synced);
       setBankReady(hasBank);

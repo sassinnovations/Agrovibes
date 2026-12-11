@@ -239,16 +239,57 @@ export async function syncProviderRegistrationFromApi(token?: string | null): Pr
       const listed = await fetchProviderListings(token).catch(() => null);
       if ((listed?.listings || []).length > 0) nextStatus = "approved";
     }
-    if (nextStatus !== state.registrationStatus) {
+    const serverBank = Boolean(remote.bankVerified);
+    let hasListings = false;
+    if (!serverBank && !state.registrationDraft?.bankVerified) {
+      const listed = await fetchProviderListings(token).catch(() => null);
+      hasListings = (listed?.listings || []).length > 0;
+    }
+    const treatBankReady = serverBank || hasListings;
+    const draft = state.registrationDraft;
+    const bankNeedsSync =
+      treatBankReady &&
+      (!draft?.bankVerified ||
+        (remote.bankIfsc && draft.ifsc !== remote.bankIfsc) ||
+        (remote.bankHolderName && draft.holderName !== remote.bankHolderName));
+    const statusChanged = nextStatus !== state.registrationStatus;
+    if (statusChanged || bankNeedsSync) {
       let next = { ...state, registrationStatus: nextStatus };
-      if (nextStatus === "approved") {
+      if (treatBankReady) {
+        next = {
+          ...next,
+          registrationDraft: {
+            ...(next.registrationDraft || {
+              track: "rental",
+              registrationType: "individual",
+              fullName: "",
+              phone: "",
+              email: "",
+              businessName: "",
+              street: "",
+              village: "",
+              district: "",
+              state: "",
+              gstNumber: "",
+              yearsExperience: ""
+            }),
+            bankVerified: true,
+            holderName: remote.bankHolderName || next.registrationDraft?.holderName || "",
+            ifsc: remote.bankIfsc || next.registrationDraft?.ifsc || "",
+            accountNumber:
+              next.registrationDraft?.accountNumber ||
+              (remote.bankLast4 ? `****${remote.bankLast4}` : next.registrationDraft?.accountNumber)
+          }
+        };
+      }
+      if (statusChanged && nextStatus === "approved") {
         next = pushNotification(
           next,
           "provider",
           "Registration Approved",
           "Admin approved your profile. You can now start your business."
         );
-      } else if (nextStatus === "rejected") {
+      } else if (statusChanged && nextStatus === "rejected") {
         next = pushNotification(
           next,
           "provider",

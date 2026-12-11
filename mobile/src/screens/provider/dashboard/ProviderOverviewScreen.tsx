@@ -33,11 +33,8 @@ export function ProviderOverviewScreen() {
     useCallback(() => {
       let active = true;
       const load = async () => {
-        const [nextStatus, nextDraft, listings] = await Promise.all([
-          syncProviderRegistrationFromApi(token),
-          getProviderRegistrationDraft(),
-          getProviderListings()
-        ]);
+        const nextStatus = await syncProviderRegistrationFromApi(token);
+        const [nextDraft, listings] = await Promise.all([getProviderRegistrationDraft(), getProviderListings()]);
         if (!active) return;
         setStatus(nextStatus);
         setDraft(nextDraft);

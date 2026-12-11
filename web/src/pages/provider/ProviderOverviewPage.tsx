@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
-import { fetchProviderKycStatus, fetchProviderListings } from "../../api/providerKyc";
+import { fetchProviderKycStatus, fetchProviderListings, isProviderBankReady } from "../../api/providerKyc";
 import { readSavedBank } from "./ProviderBankPage";
 
 export function ProviderOverviewPage() {
   const { token } = useAuth();
   const [status, setStatus] = useState("not_submitted");
   const [approvedListings, setApprovedListings] = useState(0);
-  const [savedBank, setSavedBank] = useState(() => readSavedBank());
+  const [bankReady, setBankReady] = useState(() => Boolean(readSavedBank()?.accountNumber));
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -18,9 +18,13 @@ export function ProviderOverviewPage() {
       try {
         const [kyc, listed] = await Promise.all([fetchProviderKycStatus(token), fetchProviderListings(token)]);
         if (!active) return;
+        const approvedCount = (listed.listings || []).filter((row) => row.status === "approved").length;
         setStatus(kyc.status);
-        setApprovedListings((listed.listings || []).filter((row) => row.status === "approved").length);
-        setSavedBank(readSavedBank());
+        setApprovedListings(approvedCount);
+        // Treat existing approved listings as bank-ready so a cleared browser doesn't re-prompt.
+        setBankReady(
+          isProviderBankReady(kyc, readSavedBank()?.accountNumber) || approvedCount > 0 || (listed.listings || []).length > 0
+        );
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Could not load provider setup.");
       }
@@ -32,7 +36,6 @@ export function ProviderOverviewPage() {
   }, [token]);
 
   const approved = status === "approved";
-  const bankReady = Boolean(savedBank?.accountNumber);
   const bookingsOn = approved && bankReady && approvedListings > 0;
   const canAddBank = approved && !bankReady;
 

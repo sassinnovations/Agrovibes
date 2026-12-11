@@ -1118,6 +1118,40 @@ async function getCompletedProviderKycIdentity(userId) {
   return rows.rows[0] || null;
 }
 
+/** Permanent payout bank status (not the 24h KYC registration window). */
+async function getProviderBankStatus(userId) {
+  await ensureProviderKycIdentity();
+  const rows = await query(
+    `
+    SELECT
+      bank_matched AS "bankMatched",
+      bank_verified_at AS "bankVerifiedAt",
+      bank_last4 AS "bankLast4",
+      bank_ifsc AS "bankIfsc",
+      bank_holder_name AS "bankHolderName"
+    FROM provider_kyc_identity
+    WHERE user_id = $1
+    LIMIT 1
+    `,
+    [userId]
+  );
+  const row = rows.rows[0];
+  if (!row?.bankVerifiedAt) {
+    return {
+      bankVerified: false,
+      bankLast4: null,
+      bankIfsc: null,
+      bankHolderName: null
+    };
+  }
+  return {
+    bankVerified: Boolean(row.bankMatched),
+    bankLast4: row.bankLast4 || null,
+    bankIfsc: row.bankIfsc || null,
+    bankHolderName: row.bankHolderName || null
+  };
+}
+
 module.exports = {
   activeKycProvider,
   namesMatch,
@@ -1129,5 +1163,6 @@ module.exports = {
   verifyBankAccount,
   verifyVehicleRc,
   getRegistrationIdentity,
-  getCompletedProviderKycIdentity
+  getCompletedProviderKycIdentity,
+  getProviderBankStatus
 };
