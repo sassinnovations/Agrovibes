@@ -294,13 +294,75 @@ export async function searchOpenMeteoPlaces(query: string, limit = 6): Promise<W
   return rows.map(placeFromHit).filter((row) => isUsableLatLng(row.lat, row.lng));
 }
 
+async function reverseGeocodePlace(lat: number, lng: number): Promise<WeatherPlace | null> {
+  // Open-Meteo geocoding has /v1/search only (no /v1/reverse). Use BigDataCloud's
+  // CORS-friendly client reverse API, then fall back to Nominatim.
+  try {
+    const data = (await fetchJson(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`
+    )) as {
+      city?: string;
+      locality?: string;
+      principalSubdivision?: string;
+      countryName?: string;
+    };
+    const name = String(data.city || data.locality || "").trim();
+    const admin1 = String(data.principalSubdivision || "").trim();
+    const country = String(data.countryName || "").trim();
+    if (name || admin1) {
+      return placeFromHit({
+        name: name || admin1,
+        admin1: admin1 || undefined,
+        admin2: name || undefined,
+        country: country || undefined,
+        latitude: lat,
+        longitude: lng
+      });
+    }
+  } catch {
+    /* try Nominatim */
+  }
+  try {
+    const data = (await fetchJson(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=12&addressdetails=1`
+    )) as {
+      name?: string;
+      display_name?: string;
+      address?: {
+        city?: string;
+        town?: string;
+        village?: string;
+        county?: string;
+        state_district?: string;
+        state?: string;
+        country?: string;
+      };
+    };
+    const addr = data.address || {};
+    const name = String(addr.city || addr.town || addr.village || data.name || "").trim();
+    const admin1 = String(addr.state || "").trim();
+    const admin2 = String(addr.state_district || addr.county || "").trim();
+    const country = String(addr.country || "").trim();
+    if (name || admin1 || data.display_name) {
+      return placeFromHit({
+        name: name || admin2 || admin1 || String(data.display_name || "").split(",")[0],
+        admin1: admin1 || undefined,
+        admin2: admin2 || undefined,
+        country: country || undefined,
+        latitude: lat,
+        longitude: lng
+      });
+    }
+  } catch {
+    /* fall through */
+  }
+  return null;
+}
+
 async function resolvePlace(params?: { q?: string; lat?: number; lng?: number }): Promise<WeatherPlace> {
   if (isUsableLatLng(params?.lat, params?.lng)) {
-    const reverse = (await fetchJson(
-      `https://geocoding-api.open-meteo.com/v1/reverse?latitude=${params!.lat}&longitude=${params!.lng}&language=en&format=json`
-    ).catch(() => null)) as { results?: Array<Parameters<typeof placeFromHit>[0]> } | null;
-    const hit = reverse?.results?.[0];
-    if (hit) return placeFromHit(hit);
+    const hit = await reverseGeocodePlace(Number(params!.lat), Number(params!.lng));
+    if (hit) return hit;
     return {
       label: `${Number(params!.lat).toFixed(3)}, ${Number(params!.lng).toFixed(3)}`,
       district: "Selected location",

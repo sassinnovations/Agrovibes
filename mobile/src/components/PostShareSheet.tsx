@@ -342,6 +342,15 @@ export function PostShareSheet({ visible, post, onClose, onAddToStory, following
           <View style={styles.handle} />
 
           <View style={styles.sheetHeader}>
+            <Pressable
+              style={styles.closeBtn}
+              onPress={onClose}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
+              <Ionicons name="close" size={22} color="#e8eaed" />
+            </Pressable>
             <Text style={styles.sheetTitle}>{t("share")}</Text>
             <Pressable
               style={[styles.sendBtn, selectedIds.size > 0 && !sendingSelected ? styles.sendBtnActive : styles.sendBtnDisabled]}
@@ -470,12 +479,23 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 12
+    marginBottom: 12,
+    gap: 8
+  },
+  closeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.08)"
   },
   sheetTitle: {
     color: "#ffffff",
     fontSize: 17,
-    fontWeight: "800"
+    fontWeight: "800",
+    flex: 1,
+    textAlign: "center"
   },
   sendBtn: {
     minWidth: 64,

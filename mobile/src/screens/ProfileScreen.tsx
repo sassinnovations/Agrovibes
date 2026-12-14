@@ -157,7 +157,7 @@ function safeHandle(name: string) {
 }
 
 function formatStatCount(value: number) {
-  return String(Math.max(0, value)).padStart(2, "0");
+  return String(Math.max(0, Math.floor(Number(value) || 0)));
 }
 
 export function ProfileScreen({ route: routeProp }: { route?: any }) {
@@ -221,6 +221,7 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
   const taggedLoadedRef = useRef(false);
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
+  const [statsReady, setStatsReady] = useState(false);
   const [followersList, setFollowersList] = useState<
     Array<{ name: string; key?: string; avatarUrl?: string | null; viewerStatus: "none" | "pending" | "accepted"; canFollowBack: boolean }>
   >([]);
@@ -584,6 +585,7 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
         setFollowingCount(Math.max(Number(stats.followingCount || 0), followingDedup.size));
         setFollowersList(Array.from(followersDedup.values()));
         setFollowingList(Array.from(followingDedup.values()));
+        setStatsReady(true);
       } catch {
         if (!isMountedRef.current) return;
         const localCounts = await getLocalFollowCountsByIdentity({
@@ -599,6 +601,7 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
         setFollowingCount(Number(localCounts.followingCount || 0));
         setFollowersList(localNetwork.followers);
         setFollowingList(localNetwork.following);
+        setStatsReady(true);
       }
     }
   }, [token, user?.id, user?.fullName, user?.email]);
@@ -641,6 +644,7 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
       if (isPublicProfileView) {
         setFollowersCount(0);
         setFollowingCount(0);
+        setStatsReady(false);
       }
       return;
     }
@@ -649,6 +653,7 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
       setFollowersCount(Number(stats.followersCount || 0));
       setFollowingCount(Number(stats.followingCount || 0));
       setPublicPostsCount(Number(stats.postsCount || 0));
+      setStatsReady(true);
       // Prefer explicit API count; never fall back to empty gallery length for public profiles.
       const isPrivate = Boolean(stats.isPrivate);
       const viewerStatusRaw = stats.viewerStatus === "self" ? "accepted" : stats.viewerStatus || "none";
@@ -1616,28 +1621,28 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
             <View style={styles.headerInfo}>
               <View style={styles.statsRow}>
                 <View style={styles.statItem}>
-                  <Text style={styles.statValue}>{formatStatCount(profileModel?.posts ?? 0)}</Text>
+                  <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.posts ?? 0) : "—"}</Text>
                   <Text style={styles.statLabel}>{t("posts")}</Text>
                 </View>
                 {isPublicProfileView ? (
                   <>
                     <Pressable style={styles.statItem} onPress={() => void openFollowList("followers")}>
-                      <Text style={styles.statValue}>{formatStatCount(profileModel?.followers ?? 0)}</Text>
+                      <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.followers ?? 0) : "—"}</Text>
                       <Text style={styles.statLabel}>{t("followers")}</Text>
                     </Pressable>
                     <Pressable style={styles.statItem} onPress={() => void openFollowList("following")}>
-                      <Text style={styles.statValue}>{formatStatCount(profileModel?.following ?? 0)}</Text>
+                      <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.following ?? 0) : "—"}</Text>
                       <Text style={styles.statLabel}>{t("profileFollowing")}</Text>
                     </Pressable>
                   </>
                 ) : (
                   <>
                     <Pressable style={styles.statItem} onPress={() => setActiveListType("followers")}>
-                      <Text style={styles.statValue}>{formatStatCount(profileModel?.followers ?? 0)}</Text>
+                      <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.followers ?? 0) : "—"}</Text>
                       <Text style={styles.statLabel}>{t("followers")}</Text>
                     </Pressable>
                     <Pressable style={styles.statItem} onPress={() => setActiveListType("following")}>
-                      <Text style={styles.statValue}>{formatStatCount(profileModel?.following ?? 0)}</Text>
+                      <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.following ?? 0) : "—"}</Text>
                       <Text style={styles.statLabel}>{t("profileFollowing")}</Text>
                     </Pressable>
                   </>
@@ -1810,6 +1815,7 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
       profileModel?.followers,
       profileModel?.following,
       profileModel?.posts,
+      statsReady,
       profileSubject?.avatarUrl,
       profileSubject?.bio,
       profileSubject?.fullName,
@@ -1877,12 +1883,7 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
     <>
       <SafeAreaView style={styles.safeRoot} edges={["top"]}>
         {profileSubject ? (
-          <View
-            style={[
-              styles.topBar,
-              { maxWidth: Math.min(PROFILE_HEADER_MAX_WIDTH, width) }
-            ]}
-          >
+          <View style={styles.topBar}>
             {isPublicProfileView ? (
               <Pressable style={styles.topBarBackBtn} hitSlop={8} accessibilityLabel="Back" onPress={() => navigation.goBack()}>
                 <Ionicons name="chevron-back" size={26} color={TEXT} />
@@ -2358,7 +2359,7 @@ const styles = StyleSheet.create({
 
   topBar: {
     width: "100%",
-    alignSelf: "center",
+    alignSelf: "stretch",
     height: PROFILE_HEADER_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
@@ -2370,7 +2371,9 @@ const styles = StyleSheet.create({
   topBarUsernameWrap: {
     flex: 1,
     marginRight: 12,
-    justifyContent: "center"
+    justifyContent: "center",
+    alignItems: "flex-start",
+    minWidth: 0
   },
   topBarUsernameChrome: {
     flex: 1,
@@ -2380,20 +2383,23 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "800",
     color: LIME,
-    lineHeight: 20
+    lineHeight: 20,
+    textAlign: "left"
   },
   topBarMenuBtn: {
-    flexShrink: 0
+    flexShrink: 0,
+    marginLeft: "auto"
   },
   topBarBackBtn: {
     width: 34,
     height: 34,
     alignItems: "center",
     justifyContent: "center",
-    flexShrink: 0
+    flexShrink: 0,
+    marginRight: 4
   },
   topBarUsernameWrapPublic: {
-    alignItems: "center"
+    alignItems: "flex-start"
   },
   menuIcon: {
     width: 34,

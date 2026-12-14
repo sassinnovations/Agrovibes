@@ -2,7 +2,12 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useMemo } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { AppTopBar } from "../components/AppTopBar";
-import { navigateToSchemes, navigateToWeather } from "../navigation/navigationRef";
+import {
+  navigateToRentalCategory,
+  navigateToSchemes,
+  navigateToWeather,
+  navigationRef
+} from "../navigation/navigationRef";
 import { useAndroidTabBackToHome } from "../navigation/useAndroidScreenBack";
 import { useLanguage } from "../localization/LanguageContext";
 import { APP_LIME } from "../theme/appColors";
@@ -17,31 +22,36 @@ export function ServicesScreen() {
         key: "machinery",
         title: t("serviceMachineryTitle"),
         desc: t("serviceMachineryDesc"),
-        icon: "construct-outline" as const
+        icon: "construct-outline" as const,
+        onPress: () => navigateToRentalCategory("machinery", "Near you")
       },
       {
         key: "logistics",
         title: t("serviceLogisticsTitle"),
         desc: t("serviceLogisticsDesc"),
-        icon: "car-outline" as const
+        icon: "car-outline" as const,
+        onPress: () => navigateToRentalCategory("drivers", "Near you")
       },
       {
         key: "expert",
         title: t("serviceExpertTitle"),
         desc: t("serviceExpertDesc"),
-        icon: "medkit-outline" as const
+        icon: "medkit-outline" as const,
+        onPress: () => navigateToRentalCategory("labour", "Near you")
       },
       {
         key: "weather",
         title: t("serviceWeatherTitle"),
         desc: t("serviceWeatherDesc"),
-        icon: "partly-sunny-outline" as const
+        icon: "partly-sunny-outline" as const,
+        onPress: navigateToWeather
       },
       {
         key: "schemes",
         title: t("serviceSchemesTitle"),
         desc: t("serviceSchemesDesc"),
-        icon: "ribbon-outline" as const
+        icon: "ribbon-outline" as const,
+        onPress: navigateToSchemes
       }
     ],
     [t]
@@ -62,12 +72,7 @@ export function ServicesScreen() {
           <View style={styles.body}>
             <Text style={styles.cardTitle}>{item.title}</Text>
             <Text style={styles.cardDesc}>{item.desc}</Text>
-            <Pressable
-              style={styles.cta}
-              onPress={
-                item.key === "weather" ? navigateToWeather : item.key === "schemes" ? navigateToSchemes : undefined
-              }
-            >
+            <Pressable style={styles.cta} onPress={item.onPress}>
               <Text style={styles.ctaText}>{t("open")}</Text>
             </Pressable>
           </View>

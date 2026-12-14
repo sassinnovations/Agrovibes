@@ -84,11 +84,19 @@ export function NewMessageComposerModal({ visible, recentThreads = [], onClose }
       try {
         const network = await fetchSocialNetwork(token, user.id);
         if (cancelled) return;
-        const seen = new Set<number>();
+        const seenIds = new Set<number>();
+        const seenNames = new Set<string>();
         const rows: Person[] = [];
         const add = (row: Person) => {
-          if (!row.id || row.id === user.id || seen.has(row.id)) return;
-          seen.add(row.id);
+          if (!row.id || row.id === user.id || seenIds.has(row.id)) return;
+          const nameKey = String(row.name || "")
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, " ");
+          // Same display name from threads + following can appear twice with different keys.
+          if (nameKey && seenNames.has(nameKey)) return;
+          seenIds.add(row.id);
+          if (nameKey) seenNames.add(nameKey);
           rows.push(row);
         };
         for (const thread of recentThreads) {

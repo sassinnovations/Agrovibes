@@ -186,7 +186,7 @@ export function AuthChoiceScreen() {
         ) : null}
         <View style={[styles.row, mode === "login" ? styles.rowFirst : null]}>
           <View style={styles.countryTag}>
-            <Text style={styles.countryText}>🇮🇳 +91</Text>
+            <Text style={styles.countryText}>+91</Text>
           </View>
           <TextInput
             value={phone}

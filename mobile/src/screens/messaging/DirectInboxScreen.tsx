@@ -78,6 +78,7 @@ export function DirectInboxScreen() {
   const isAccountDeactivated = useIsAccountDeactivated();
   const [query, setQuery] = useState("");
   const [threads, setThreads] = useState<MessageThread[]>([]);
+  const [threadsLoading, setThreadsLoading] = useState(true);
   const [requestCount, setRequestCount] = useState(0);
   const [peopleHits, setPeopleHits] = useState<UserSearchRecord[]>([]);
   const [searchingPeople, setSearchingPeople] = useState(false);
@@ -95,9 +96,11 @@ export function DirectInboxScreen() {
     if (!token) {
       setThreads([]);
       setRequestCount(0);
+      setThreadsLoading(false);
       syncMessageUnreadFromThreads([]);
       return;
     }
+    setThreadsLoading(true);
     try {
       const list = await fetchMessageThreads(token);
       const next = list.threads || [];
@@ -112,6 +115,8 @@ export function DirectInboxScreen() {
     } catch {
       setThreads([]);
       setRequestCount(0);
+    } finally {
+      setThreadsLoading(false);
     }
   }, [syncMessageUnreadFromThreads, token]);
 
@@ -362,6 +367,13 @@ export function DirectInboxScreen() {
 
       {isAccountDeactivated ? (
         <DeactivatedContentPlaceholder featureLabel="chat" />
+      ) : threadsLoading && !needle && primaryThreads.length === 0 ? (
+        <View style={styles.emptyWrap}>
+          {listHeader}
+          <View style={styles.empty}>
+            <ActivityIndicator color={LIME} size="large" />
+          </View>
+        </View>
       ) : !needle && primaryThreads.length === 0 ? (
         <View style={styles.emptyWrap}>
           {listHeader}

@@ -9,6 +9,10 @@ import { navigateToRentalCart, navigateToRentalCategory, navigationRef } from ".
 import { useAndroidTabBackToHome } from "../../navigation/useAndroidScreenBack";
 import { useAuth } from "../../auth/AuthContext";
 import { fetchMyRentalBookings } from "../../services/api";
+import {
+  syncProviderRegistrationFromApi,
+  type ProviderApprovalStatus
+} from "../../services/providerWorkflow";
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../theme/appColors";
 import { useTopChromeInset } from "../../theme/topChromeInset";
 import { uploadCustomerBookings } from "./customerRentalBookings";
@@ -49,6 +53,7 @@ export function RentalBookingsPortalScreen() {
   const [cart, setCart] = useState<RentalCartLine[]>([]);
   const [query, setQuery] = useState("");
   const [bookings, setBookings] = useState<Array<{ id: number; title: string; date: string; status: string; location: string }>>([]);
+  const [providerStatus, setProviderStatus] = useState<ProviderApprovalStatus>("not_submitted");
 
   useFocusEffect(
     useCallback(() => {
@@ -60,6 +65,13 @@ export function RentalBookingsPortalScreen() {
         setLocationLng(saved.lng);
       });
       if (token) {
+        void syncProviderRegistrationFromApi(token)
+          .then((status) => {
+            if (active) setProviderStatus(status);
+          })
+          .catch(() => {
+            if (active) setProviderStatus("not_submitted");
+          });
         void uploadCustomerBookings(token).catch(() => undefined);
         void fetchMyRentalBookings(token)
           .then((data) => {
@@ -68,6 +80,8 @@ export function RentalBookingsPortalScreen() {
           .catch(() => {
             if (active) setBookings([]);
           });
+      } else if (active) {
+        setProviderStatus("not_submitted");
       }
       void getRentalCart().then((lines) => {
         if (active) setCart(lines);
@@ -77,6 +91,8 @@ export function RentalBookingsPortalScreen() {
       };
     }, [token])
   );
+
+  const isApprovedProvider = providerStatus === "approved";
 
   const near = { lat: locationLat, lng: locationLng };
   const openCategory = (categoryId: string, sub?: string) =>
@@ -116,13 +132,18 @@ export function RentalBookingsPortalScreen() {
           <Pressable
             style={styles.providerBtn}
             onPress={() => {
-              if (navigationRef.isReady()) navigationRef.navigate("ProviderOnboarding");
+              if (!navigationRef.isReady()) return;
+              if (isApprovedProvider) {
+                navigationRef.navigate("ProviderMain");
+                return;
+              }
+              navigationRef.navigate("ProviderOnboarding");
             }}
             accessibilityRole="button"
-            accessibilityLabel="Become a provider"
+            accessibilityLabel={isApprovedProvider ? "Provider dashboard" : "Become a provider"}
           >
             <MaterialCommunityIcons name="tractor" size={16} color={APP_LIME} />
-            <Text style={styles.providerBtnText}>Become a Provider</Text>
+            <Text style={styles.providerBtnText}>{isApprovedProvider ? "Provider Dashboard" : "Become a Provider"}</Text>
           </Pressable>
         </View>
 

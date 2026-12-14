@@ -66,7 +66,8 @@ export function WebCameraCapture({
   const startCamera = useCallback(async () => {
     const startToken = ++startTokenRef.current;
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setErrorText("Camera is not supported in this browser. Use Chrome or Edge over HTTPS/localhost.");
+      setErrorText("Camera is not available here. Use Chrome or Edge on HTTPS/localhost, or pick a photo from your device.");
+      setReady(false);
       return;
     }
     setErrorText("");
@@ -74,8 +75,18 @@ export function WebCameraCapture({
     stopStream(streamRef.current);
     streamRef.current = null;
 
-    const host = hostRef.current as unknown as HTMLElement | null;
-    if (!host) return;
+    // Wait briefly for the modal host to mount — otherwise we spin forever with no error.
+    let host: HTMLElement | null = null;
+    for (let i = 0; i < 20; i += 1) {
+      host = hostRef.current as unknown as HTMLElement | null;
+      if (host) break;
+      await new Promise((r) => setTimeout(r, 50));
+      if (!visibleRef.current || startToken !== startTokenRef.current) return;
+    }
+    if (!host) {
+      setErrorText("Camera view failed to open. Close and try again, or pick media from your device.");
+      return;
+    }
 
     let video = videoRef.current;
     if (!video) {
@@ -106,7 +117,12 @@ export function WebCameraCapture({
       await video.play();
       setReady(true);
     } catch (e) {
-      setErrorText(e instanceof Error ? e.message : "Could not access camera. Allow permission in the browser.");
+      const message = e instanceof Error ? e.message : "Could not access camera.";
+      setErrorText(
+        /NotAllowed|Permission|denied/i.test(message)
+          ? "Camera permission blocked. Allow camera access, or pick a photo from your device."
+          : "Camera is not available. Pick a photo from your device instead."
+      );
     }
   }, [allowVideo, facing]);
 

@@ -63,7 +63,14 @@ const { emitDirectMessage, emitDirectMessageDeleted, emitMessagesRead, emitMessa
 const { isCloudFrontConfigured } = require("../s3Storage");
 const { mapsConfigHandler, parseMapCoord } = require("../googleMaps");
 const { searchPlaces, resolvePlace, loadForecast } = require("../weather");
-const { payuConfig, requestHash, responseHash, cleanText, payuMethod } = require("../payuCheckout");
+const {
+  payuConfig,
+  requestHash,
+  responseHashMatches,
+  formatPayuAmount,
+  cleanText,
+  payuMethod
+} = require("../payuCheckout");
 
 const router = express.Router();
 router.use(require("./plantHealth"));
@@ -10902,7 +10909,7 @@ router.post("/v1/payments/payu/checkout", authRequired, async (req, res) => {
       res.status(400).json({ message: "The payable amount must be at least ₹1." });
       return;
     }
-    const amount = amountNumber.toFixed(2);
+    const amount = formatPayuAmount(amountNumber);
     const email = cleanText(req.body?.email, 80);
     const firstname = cleanText(req.body?.firstname, 60) || "Customer";
     const phone = String(req.body?.phone || "").replace(/\D/g, "").slice(-10);
@@ -10947,24 +10954,31 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       res.status(404).send("This payment link is no longer valid.");
       return;
     }
+    // Re-normalize here so hash and form always use the identical amount string.
+    const amount = formatPayuAmount(row.amount);
+    const productinfo = cleanText(row.productinfo, 100) || "Cropvibe rental";
+    const firstname = cleanText(row.firstname, 60) || "Customer";
+    const email = cleanText(row.email, 80);
     const hash = requestHash({
       key: config.key,
       salt: config.salt,
+      saltV2: config.saltV2,
+      hashMode: config.hashMode,
       txnid: row.txnid,
-      amount: row.amount,
-      productinfo: row.productinfo,
-      firstname: row.firstname,
-      email: row.email
+      amount,
+      productinfo,
+      firstname,
+      email
     });
     const method = payuMethod(row.method);
     const callback = `${publicApiBase(req)}/api/v1/payments/payu/callback`;
     const fields = {
       key: config.key,
       txnid: row.txnid,
-      amount: row.amount,
-      productinfo: row.productinfo,
-      firstname: row.firstname,
-      email: row.email,
+      amount,
+      productinfo,
+      firstname,
+      email,
       phone: row.phone || "",
       surl: callback,
       furl: callback,
@@ -11028,19 +11042,21 @@ router.post("/v1/payments/payu/callback", async (req, res) => {
     const found = await query(`SELECT * FROM payu_checkouts WHERE txnid = $1 LIMIT 1`, [txnid]);
     const row = found.rows[0];
     const returnUrl = String(row?.return_url || payuReturnUrl("")).replace(/\/$/, "");
-    const expected = responseHash({
-      salt: config.salt,
-      status: String(body.status || ""),
-      key: config.key,
-      txnid,
-      amount: String(body.amount || row?.amount || ""),
-      productinfo: String(body.productinfo || row?.productinfo || ""),
-      firstname: String(body.firstname || row?.firstname || ""),
-      email: String(body.email || row?.email || ""),
-      additionalCharges: body.additionalCharges
-    });
     const received = String(body.hash || "");
-    const paid = String(body.status || "").toLowerCase() === "success" && received && expected === received;
+    const paid =
+      String(body.status || "").toLowerCase() === "success" &&
+      responseHashMatches(received, {
+        salt: config.salt,
+        saltV2: config.saltV2,
+        status: String(body.status || ""),
+        key: config.key,
+        txnid,
+        amount: String(body.amount || row?.amount || ""),
+        productinfo: String(body.productinfo || row?.productinfo || ""),
+        firstname: String(body.firstname || row?.firstname || ""),
+        email: String(body.email || row?.email || ""),
+        additionalCharges: body.additionalCharges
+      });
     if (row) {
       await query(
         `UPDATE payu_checkouts SET status = $2, mihpayid = $3 WHERE txnid = $1`,

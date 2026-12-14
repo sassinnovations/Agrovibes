@@ -163,8 +163,11 @@ function OnboardingIllustration({ imageKey }: { imageKey: OnboardingImageKey }) 
   };
 
   const aspect = ONBOARDING_ART_ASPECT[imageKey];
-  const drawW = width;
-  const drawH = width > 0 ? Math.round(width / aspect) : 0;
+  // Cap height so wide/short desktop viewports don't clip the illustration under the CTA.
+  const maxH = Platform.OS === "web" ? Math.max(180, Math.round((typeof window !== "undefined" ? window.innerHeight : 700) * 0.42)) : Number.POSITIVE_INFINITY;
+  const naturalH = width > 0 ? Math.round(width / aspect) : 0;
+  const drawH = naturalH > 0 ? Math.min(naturalH, maxH) : 0;
+  const drawW = drawH > 0 && naturalH > 0 ? Math.round(drawH * aspect) : width;
 
   if (!uri || drawW <= 0) {
     return <View style={styles.featureArtSvgWrap} onLayout={onLayout} />;
@@ -179,6 +182,8 @@ function OnboardingIllustration({ imageKey }: { imageKey: OnboardingImageKey }) 
           style: {
             width: drawW,
             height: drawH,
+            maxWidth: "100%",
+            maxHeight: "100%",
             objectFit: "contain",
             display: "block",
             pointerEvents: "none"
@@ -423,17 +428,20 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     alignItems: "center",
     justifyContent: "flex-end",
-    minHeight: 220,
+    minHeight: 160,
+    maxHeight: "48%",
     overflow: "hidden"
   },
   featureArtWrapCta: {
     marginTop: 20,
     paddingTop: 8,
     justifyContent: "center",
-    minHeight: 260
+    minHeight: 180,
+    maxHeight: "52%"
   },
   featureArtSvgWrap: {
     width: "100%",
+    maxHeight: "100%",
     alignItems: "center",
     justifyContent: "flex-end"
   },

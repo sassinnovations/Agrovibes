@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
-import { Alert, InteractionManager, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Image, InteractionManager, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppIsActive } from "../hooks/useAppIsActive";
 import { useTopChromeInset } from "../theme/topChromeInset";
@@ -1202,6 +1202,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     if (kind === "provider_kyc_rejected") return "close";
     if (kind === "provider_kyc_submitted") return "document-text";
     if (kind.startsWith("live")) return "radio";
+    if (kind.startsWith("rental_") || kind.includes("listing") || kind.includes("booking")) return "construct";
     return "heart";
   }, []);
 
@@ -1414,7 +1415,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                                           navigateToWeather();
                                         }}
                                       >
-                                        {String(n.commentExcerpt || "Weather alert")}
+                                        {liveStartLabel(n)}
                                       </Text>
                                     )
                                     : item.kind === "provider_kyc_approved" ||
@@ -1437,7 +1438,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                                             navigationRef.navigate("Main", { screen: "Home" });
                                           }}
                                         >
-                                          {String(n.commentExcerpt || "Provider application update")}
+                                          {readableProviderUpdate(n)}
                                         </Text>
                                       )
                                     : renderNamedMessage(n, (m) => liveStartLabel({ ...n, actorName: m }))}
@@ -1490,7 +1491,19 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                                     </View>
                                   );
                                 }
-                                return <View style={styles.figPostPlaceholder} />;
+                                const thumb = String(n.postThumbnailUrl || n.postImageUrl || n.thumbnailUrl || "").trim();
+                                if (thumb) {
+                                  return <Image source={{ uri: thumb }} style={styles.figPostPlaceholder} />;
+                                }
+                                return (
+                                  <View style={[styles.figPostPlaceholder, styles.figLiveIconPlaceholder]}>
+                                    <Ionicons
+                                      name={item.kind === "live_scheduled" || item.kind === "live_reminder" ? "calendar" : "videocam"}
+                                      size={18}
+                                      color="#9ca3af"
+                                    />
+                                  </View>
+                                );
                               })()
                             ) : item.kind === "provider_kyc_approved" ? (
                               <Pressable
@@ -1727,6 +1740,10 @@ const styles = StyleSheet.create({
     height: 90,
     borderRadius: 6,
     backgroundColor: "#4d4d4d"
+  },
+  figLiveIconPlaceholder: {
+    alignItems: "center",
+    justifyContent: "center"
   },
   row: { borderWidth: 1, borderColor: "#3a424c", borderRadius: 10, backgroundColor: "#252a30", padding: 10, gap: 8 },
   rowText: { color: "#eef4f8", fontWeight: "700", flex: 1 },

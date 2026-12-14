@@ -34,11 +34,21 @@ export function FeedImage({
   transition = 0,
   contentFit,
   recyclingKey: _recyclingKey,
+  source,
+  style,
   ...rest
 }: FeedImageProps) {
+  const uri =
+    typeof source === "object" && source && "uri" in source ? String((source as { uri?: string }).uri || "").trim() : "";
+  // Avoid rendering <img src=""> on web (black/broken placeholders in the feed).
+  if (source && typeof source === "object" && "uri" in source && !uri) {
+    return null;
+  }
   if (ExpoImage) {
     return (
       <ExpoImage
+        source={source}
+        style={style}
         cachePolicy={cachePolicy as "memory-disk"}
         transition={transition}
         contentFit={contentFit}
@@ -47,7 +57,7 @@ export function FeedImage({
     );
   }
   const resizeMode = contentFit === "contain" ? "contain" : "cover";
-  return <RNImage resizeMode={resizeMode} {...(rest as RNImageProps)} />;
+  return <RNImage source={source as RNImageProps["source"]} style={style} resizeMode={resizeMode} {...(rest as RNImageProps)} />;
 }
 
 export { hasExpoImageNative };

@@ -931,12 +931,14 @@ function FeedPostVideo({
   const activeUri = normalizeVideoPlaybackUri(sources[sourceIndex] ?? uri);
   const videoRef = useRef<AppVideoHandle | null>(null);
   const [blocked, setBlocked] = useState(false);
+  const [showPoster, setShowPoster] = useState(Boolean(posterUri));
 
   useEffect(() => {
     setBlocked(false);
     setSourceIndex(0);
     sourceIndexRef.current = 0;
-  }, [uri, hlsUrl, playbackUrl]);
+    setShowPoster(Boolean(posterUri));
+  }, [uri, hlsUrl, playbackUrl, posterUri]);
 
   const onStatus = useCallback((status: AppPlaybackStatus) => {
     if (status.isLoaded) {
@@ -945,6 +947,8 @@ function FeedPostVideo({
         setBlocked(true);
         void videoRef.current?.pauseAsync().catch(() => {});
         void videoRef.current?.unloadAsync().catch(() => {});
+      } else {
+        setShowPoster(false);
       }
       return;
     }
@@ -975,20 +979,31 @@ function FeedPostVideo({
   }
 
   return (
-    <AppVideo
-      key={`${uri}-${sourceIndex}`}
-      ref={(r) => {
-        videoRef.current = r;
-      }}
-      style={style}
-      source={activeUri}
-      contentFit="cover"
-      shouldPlay
-      isLooping
-      isMuted
-      nativeControls={false}
-      onPlaybackStatusUpdate={onStatus}
-    />
+    <View style={style}>
+      <AppVideo
+        key={`${uri}-${sourceIndex}`}
+        ref={(r) => {
+          videoRef.current = r;
+        }}
+        style={StyleSheet.absoluteFillObject}
+        source={activeUri}
+        contentFit="cover"
+        shouldPlay
+        isLooping
+        isMuted
+        nativeControls={false}
+        onPlaybackStatusUpdate={onStatus}
+        onFirstFrameRender={() => setShowPoster(false)}
+      />
+      {showPoster && posterUri ? (
+        <FeedImage
+          source={{ uri: posterUri }}
+          style={StyleSheet.absoluteFillObject as ImageStyle}
+          contentFit="cover"
+          recyclingKey={posterUri}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -6890,7 +6905,7 @@ const styles = StyleSheet.create({
   },
   commentMainCol: { flex: 1, minWidth: 0, paddingRight: 6 },
   commentHeaderRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 },
-  commentUserName: { color: "#fafafa", fontSize: 13, fontWeight: "800", maxWidth: "70%" },
+  commentUserName: { color: "#fafafa", fontSize: 13, fontWeight: "800", flexShrink: 1, minWidth: 0 },
   commentTime: { color: "#9ca3af", fontSize: 12, fontWeight: "600" },
   commentBodyText: { color: "#e4e4e7", fontSize: 13, lineHeight: 18, marginTop: 4 },
   commentReplyBtn: { alignSelf: "flex-start", marginTop: 8 },
