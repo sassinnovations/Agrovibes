@@ -10962,11 +10962,10 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
     const productinfo = cleanText(row.productinfo, 100) || "Cropvibe rental";
     const firstname = cleanText(row.firstname, 60) || "Customer";
     const email = cleanText(row.email, 80);
+    // Hash and form must use the identical field strings (amount already "1200.00" style).
     const hash = requestHash({
       key: config.key,
       salt: config.salt,
-      saltV2: config.saltV2,
-      hashMode: config.hashMode,
       txnid: row.txnid,
       amount,
       productinfo,
@@ -11000,9 +10999,8 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       .filter(([name, value]) => required.has(name) || Boolean(value))
       .map(([name, value]) => `<input type="hidden" name="${escapeAttr(name)}" value="${escapeAttr(value)}" />`)
       .join("");
-    const hashPreview = hash.startsWith("{") ? "dual-json" : hash.slice(0, 12);
     const debug = !config.live
-      ? `<p style="margin-top:20px;font-size:12px;color:#888">test · action=${escapeAttr(config.action)} · key=${escapeAttr(config.key)} · saltLen=${config.saltLen} · mode=${config.hashMode} · hash=${escapeAttr(hashPreview)}…</p>`
+      ? `<p style="margin-top:20px;font-size:12px;color:#888">test · action=${escapeAttr(config.action)} · key=${escapeAttr(config.key)} · saltLen=${config.saltLen} · amount=${escapeAttr(amount)} · txnid=${escapeAttr(row.txnid)} · hash=${escapeAttr(hash.slice(0, 12))}…</p>`
       : "";
     // Helmet CSP blocks inline scripts by default, which left this page stuck on "Opening…".
     res.set({
@@ -11057,7 +11055,6 @@ router.post("/v1/payments/payu/callback", async (req, res) => {
       String(body.status || "").toLowerCase() === "success" &&
       responseHashMatches(received, {
         salt: config.salt,
-        saltV2: config.saltV2,
         status: String(body.status || ""),
         key: config.key,
         txnid,
