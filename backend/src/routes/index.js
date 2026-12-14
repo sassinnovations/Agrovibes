@@ -11002,7 +11002,7 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       .join("");
     const hashPreview = hash.startsWith("{") ? "dual-json" : hash.slice(0, 12);
     const debug = !config.live
-      ? `<p style="margin-top:20px;font-size:12px;color:#888">test · key=${escapeAttr(config.key)} · saltLen=${config.saltLen} · mode=${config.hashMode} · hash=${escapeAttr(hashPreview)}…</p>`
+      ? `<p style="margin-top:20px;font-size:12px;color:#888">test · action=${escapeAttr(config.action)} · key=${escapeAttr(config.key)} · saltLen=${config.saltLen} · mode=${config.hashMode} · hash=${escapeAttr(hashPreview)}…</p>`
       : "";
     // Helmet CSP blocks inline scripts by default, which left this page stuck on "Opening…".
     res.set({
