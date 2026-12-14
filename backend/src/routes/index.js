@@ -69,7 +69,8 @@ const {
   responseHashMatches,
   formatPayuAmount,
   cleanText,
-  payuMethod
+  payuMethod,
+  assertPayuSecrets
 } = require("../payuCheckout");
 
 const router = express.Router();
@@ -10895,8 +10896,9 @@ router.post("/v1/payments/payu/checkout", authRequired, async (req, res) => {
   try {
     const userId = Number(req.user.userId);
     const config = payuConfig();
-    if (!config.key || !config.salt) {
-      res.status(503).json({ message: "PayU test mode is not configured. Add the test merchant key and salt, then restart the API." });
+    const secretErr = assertPayuSecrets(config);
+    if (secretErr) {
+      res.status(503).json({ message: secretErr });
       return;
     }
     const method = payuMethod(req.body?.method);
@@ -10943,8 +10945,9 @@ router.post("/v1/payments/payu/checkout", authRequired, async (req, res) => {
 router.get("/v1/payments/payu/start/:token", async (req, res) => {
   try {
     const config = payuConfig();
-    if (!config.key || !config.salt) {
-      res.status(503).send("PayU is not configured.");
+    const secretErr = assertPayuSecrets(config);
+    if (secretErr) {
+      res.status(503).send(secretErr);
       return;
     }
     await ensurePayuCheckoutTable();
@@ -10991,10 +10994,16 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
         .replace(/&/g, "&amp;")
         .replace(/"/g, "&quot;")
         .replace(/</g, "&lt;");
+    // Keep empty strings out, but never drop hash/key/amount/txnid.
+    const required = new Set(["key", "txnid", "amount", "productinfo", "firstname", "email", "hash", "surl", "furl"]);
     const inputs = Object.entries(fields)
-      .filter(([, value]) => value)
+      .filter(([name, value]) => required.has(name) || Boolean(value))
       .map(([name, value]) => `<input type="hidden" name="${escapeAttr(name)}" value="${escapeAttr(value)}" />`)
       .join("");
+    const hashPreview = hash.startsWith("{") ? "dual-json" : hash.slice(0, 12);
+    const debug = !config.live
+      ? `<p style="margin-top:20px;font-size:12px;color:#888">test · key=${escapeAttr(config.key)} · saltLen=${config.saltLen} · mode=${config.hashMode} · hash=${escapeAttr(hashPreview)}…</p>`
+      : "";
     // Helmet CSP blocks inline scripts by default, which left this page stuck on "Opening…".
     res.set({
       "Content-Type": "text/html; charset=utf-8",
@@ -11020,6 +11029,7 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
     ${inputs}
     <button type="submit">Continue to PayU</button>
   </form>
+  ${debug}
   <script>
     (function () {
       var form = document.getElementById("payu");

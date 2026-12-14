@@ -7,11 +7,12 @@ const METHODS = {
   wallet: { pg: "CASH", enforce: "cashcard" }
 };
 
-/** Strip whitespace and accidental wrapping quotes from Railway/env values. */
+/** Strip whitespace, quotes, and non-printable chars from Railway/env values. */
 function envSecret(name) {
   return String(process.env[name] || "")
     .trim()
-    .replace(/^['"]+|['"]+$/g, "");
+    .replace(/^['"]+|['"]+$/g, "")
+    .replace(/[^\x20-\x7E]/g, "");
 }
 
 function payuConfig() {
@@ -20,6 +21,8 @@ function payuConfig() {
   const saltV2 = envSecret("PAYU_MERCHANT_SALT_V2");
   const live = String(process.env.PAYU_MODE || "test").trim().toLowerCase() === "live";
   const hashModeRaw = String(process.env.PAYU_HASH_MODE || "").trim().toLowerCase();
+  // Hosted checkout expects a plain sha512 hex hash (Salt v1).
+  // Dual JSON {"v1","v2"} only when explicitly requested or Salt v2 is configured.
   const hashMode =
     hashModeRaw === "dual" || hashModeRaw === "v2" || (!hashModeRaw && saltV2) ? "dual" : "v1";
   return {
@@ -28,7 +31,9 @@ function payuConfig() {
     saltV2,
     hashMode,
     live,
-    action: live ? "https://secure.payu.in/_payment" : "https://test.payu.in/_payment"
+    action: live ? "https://secure.payu.in/_payment" : "https://test.payu.in/_payment",
+    saltLen: salt.length,
+    saltV2Len: saltV2.length
   };
 }
 
@@ -48,39 +53,49 @@ function formatPayuAmount(value) {
 }
 
 /**
- * PayU forward hash string without salt.
- * Must be exactly: key|txnid|amount|productinfo|firstname|email|||||||||||
- * (11 pipes after email = udf1–udf5 plus 5 trailing empty slots).
+ * Exact PayU forward string without salt.
+ * Docs: key|txnid|amount|productinfo|firstname|email|udf1|udf2|udf3|udf4|udf5||||||
+ * → 11 pipes after email, then salt is concatenated with no extra pipe.
  */
-function requestHashSequence({ key, txnid, amount, productinfo, firstname, email, udf1, udf2, udf3, udf4, udf5 }) {
-  // 11 slots after email → 11 pipes, then salt is concatenated (no extra pipe).
-  return [
-    key,
-    txnid,
-    formatPayuAmount(amount),
-    productinfo,
-    firstname,
-    email,
-    udf1 || "",
-    udf2 || "",
-    udf3 || "",
-    udf4 || "",
-    udf5 || "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    ""
-  ].join("|");
+function requestHashSequence({
+  key,
+  txnid,
+  amount,
+  productinfo,
+  firstname,
+  email,
+  udf1 = "",
+  udf2 = "",
+  udf3 = "",
+  udf4 = "",
+  udf5 = ""
+}) {
+  const amt = formatPayuAmount(amount);
+  // Keep this as an explicit template so the pipe count cannot drift.
+  return `${key}|${txnid}|${amt}|${productinfo}|${firstname}|${email}|${udf1 || ""}|${udf2 || ""}|${udf3 || ""}|${udf4 || ""}|${udf5 || ""}||||||`;
 }
 
 /**
  * Returns the `hash` form value.
- * - v1: lowercase sha512 hex — sha512(sequence + SALT) with no extra pipe before salt
- * - dual: JSON {"v1","v2"} when the merchant account expects both salts
+ * - v1: lowercase sha512 hex
+ * - dual: JSON {"v1","v2"} — v1 = sha512(seq+salt32), v2 = HMAC-SHA256(seq, saltV2||salt32)
  */
-function requestHash({ key, salt, saltV2, hashMode, txnid, amount, productinfo, firstname, email, udf1, udf2, udf3, udf4, udf5 }) {
+function requestHash({
+  key,
+  salt,
+  saltV2,
+  hashMode,
+  txnid,
+  amount,
+  productinfo,
+  firstname,
+  email,
+  udf1,
+  udf2,
+  udf3,
+  udf4,
+  udf5
+}) {
   const sequence = requestHashSequence({
     key,
     txnid,
@@ -94,7 +109,6 @@ function requestHash({ key, salt, saltV2, hashMode, txnid, amount, productinfo, 
     udf4,
     udf5
   });
-  // Classic formula ends with ||||||||||SALT (sequence already ends with the empty slots).
   const v1 = sha512(`${sequence}${salt}`);
   if (hashMode === "dual") {
     const v2Secret = saltV2 || salt;
@@ -118,7 +132,6 @@ function responseHashMatches(received, params) {
     const expected = responseHash({ ...params, salt });
     if (expected === raw) return true;
   }
-  // Dual JSON response (rare on callbacks, but accept if present)
   if (raw.startsWith("{")) {
     try {
       const parsed = JSON.parse(raw);
@@ -145,6 +158,16 @@ function payuMethod(id) {
   return METHODS[String(id || "").trim().toLowerCase()] || null;
 }
 
+function assertPayuSecrets(config) {
+  if (!config.key || !config.salt) {
+    return "PayU is not configured. Set PAYU_MERCHANT_KEY and PAYU_MERCHANT_SALT.";
+  }
+  if (config.saltLen !== 32 && config.saltLen !== 64) {
+    return `PAYU_MERCHANT_SALT length is ${config.saltLen}; PayU Salt (v1) must be exactly 32 characters. Copy it again from PayU Dashboard → Developer → API Details (no quotes/spaces).`;
+  }
+  return null;
+}
+
 module.exports = {
   payuConfig,
   requestHash,
@@ -153,5 +176,6 @@ module.exports = {
   responseHashMatches,
   formatPayuAmount,
   cleanText,
-  payuMethod
+  payuMethod,
+  assertPayuSecrets
 };
