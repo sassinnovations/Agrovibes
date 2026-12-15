@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
-import { fetchMyRentalBookings, type CustomerRentalBooking } from "../../api/rentals";
+import {
+  bookingStatusLabel,
+  fetchMyRentalBookings,
+  startBookingPayment,
+  type CustomerRentalBooking
+} from "../../api/rentals";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
 import { useProviderJourney } from "../../components/provider/useProviderJourney";
 import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
@@ -58,9 +63,21 @@ function ShortcutIcon({ name }: { name: (typeof SHORTCUTS)[number]["icon"] }) {
   );
 }
 
+function isEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+function minutesLeft(iso?: string | null) {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.ceil(ms / 60000));
+}
+
 export function RentalsPortalPage() {
   const { token, user } = useAuth();
   const journey = useProviderJourney(token);
+  const [params] = useSearchParams();
   const savedPlace = readRentalPlace();
   const [location, setLocation] = useState(savedPlace?.label || user?.locationLabel?.trim() || "Add location");
   const [lat, setLat] = useState<number | null>(savedPlace?.lat ?? user?.locationLat ?? null);
@@ -68,6 +85,10 @@ export function RentalsPortalPage() {
   const [mapOpen, setMapOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [bookings, setBookings] = useState<CustomerRentalBooking[]>([]);
+  const [payBusyId, setPayBusyId] = useState<number | null>(null);
+  const [payError, setPayError] = useState("");
+  const [payNotice, setPayNotice] = useState("");
+
   useEffect(() => {
     if (location !== "Add location") return;
     const saved = readRentalPlace();
@@ -83,6 +104,17 @@ export function RentalsPortalPage() {
     setLat(user?.locationLat ?? null);
     setLng(user?.locationLng ?? null);
   }, [location, user?.locationLabel, user?.locationLat, user?.locationLng]);
+
+  const reloadBookings = async () => {
+    if (!token) return;
+    try {
+      const data = await fetchMyRentalBookings(token);
+      setBookings(data.bookings || []);
+    } catch {
+      setBookings([]);
+    }
+  };
+
   useEffect(() => {
     if (!token) return;
     let active = true;
@@ -97,6 +129,19 @@ export function RentalsPortalPage() {
       active = false;
     };
   }, [token]);
+
+  useEffect(() => {
+    const status = params.get("payu");
+    if (!status) return;
+    if (status === "success") {
+      setPayNotice("Payment received. Your booking is confirmed.");
+      void reloadBookings();
+    } else {
+      setPayError("Payment did not complete. You can try again while the payment window is open.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
   const cards = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return EXPLORE;
@@ -112,6 +157,31 @@ export function RentalsPortalPage() {
     if (sub) params.set("sub", sub);
     const search = params.toString();
     return `/rentals/${categoryId}${search ? `?${search}` : ""}`;
+  };
+
+  const payBooking = async (booking: CustomerRentalBooking) => {
+    if (!token) return;
+    const email = String(user?.email || "").trim();
+    if (!isEmail(email)) {
+      setPayError("Add a valid email on your profile before paying.");
+      return;
+    }
+    setPayBusyId(booking.id);
+    setPayError("");
+    setPayNotice("");
+    try {
+      const started = await startBookingPayment(token, booking.id, {
+        method: "upi",
+        returnUrl: `${window.location.origin}/rentals`,
+        email,
+        firstname: user?.fullName?.trim() || "Customer",
+        phone: user?.phone || ""
+      });
+      window.location.assign(started.startUrl);
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : "Could not start payment.");
+      setPayBusyId(null);
+    }
   };
 
   return (
@@ -227,20 +297,36 @@ export function RentalsPortalPage() {
       <div className="rentals-section-head">
         <h2>Your bookings</h2>
       </div>
+      {payError ? <p className="rentals-error">{payError}</p> : null}
+      {payNotice ? <p className="rentals-note">{payNotice}</p> : null}
       {bookings.length === 0 ? (
-        <p className="rentals-note">Booked cart items show here with their status.</p>
+        <p className="rentals-note">Use Book Now on a listing to request a slot. Approved bookings show a 30-minute Pay button here.</p>
       ) : (
         <div className="rentals-list">
-          {bookings.map((booking) => (
-            <article key={booking.id} className="rentals-card">
-              <h3>{booking.title}</h3>
-              <p>
-                {booking.date || "Date not set"}
-                {booking.location ? ` · ${booking.location}` : ""}
-                {` · ${booking.status || "pending"}`}
-              </p>
-            </article>
-          ))}
+          {bookings.map((booking) => {
+            const status = String(booking.status || "").toLowerCase();
+            const left = minutesLeft(booking.paymentDueAt);
+            const amount = Number(booking.amount);
+            return (
+              <article key={booking.id} className="rentals-card">
+                <h3>{booking.title}</h3>
+                <p>
+                  {booking.date || "Date not set"}
+                  {booking.time ? ` · ${booking.time}` : ""}
+                  {booking.location ? ` · ${booking.location}` : ""}
+                  {` · ${bookingStatusLabel(booking.status)}`}
+                  {Number.isFinite(amount) && amount > 0 ? ` · ₹${Math.round(amount).toLocaleString("en-IN")}` : ""}
+                </p>
+                {status === "payment_pending" ? (
+                  <div className="rentals-card__row">
+                    <button type="button" disabled={payBusyId === booking.id} onClick={() => void payBooking(booking)}>
+                      {payBusyId === booking.id ? "Opening PayU…" : left != null ? `Pay now (${left} min left)` : "Pay now"}
+                    </button>
+                  </div>
+                ) : null}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

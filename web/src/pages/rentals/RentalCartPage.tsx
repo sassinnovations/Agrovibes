@@ -156,7 +156,7 @@ export function RentalCartPage() {
         email,
         phone: user?.phone || "",
         method: paymentMethod,
-        returnUrl: window.location.origin
+        returnUrl: `${window.location.origin}/rentals/cart`
       });
       sessionStorage.setItem(
         PAYU_DRAFT,

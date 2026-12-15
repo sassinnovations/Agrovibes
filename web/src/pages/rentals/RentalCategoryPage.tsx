@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { bookPublicRental, fetchPublicRentals, type PublicRentalListing } from "../../api/rentals";
+import {
+  bookPublicRental,
+  fetchPublicRentals,
+  fetchRentalSlots,
+  type PublicRentalListing,
+  type RentalSlot
+} from "../../api/rentals";
 import { useAuth } from "../../auth/AuthContext";
 import { machinerySubForListing, portalCategoryForListing, RENTAL_CATEGORIES, rentalCategoryById } from "./rentalCatalog";
 import { addWebRentalCart } from "./rentalCart";
@@ -12,6 +18,14 @@ function rateLabel(row: PublicRentalListing) {
   if (!Number.isFinite(amount) || amount <= 0) return "Rate on request";
   const unit = row.rateUnit?.trim();
   return `₹${Math.round(amount).toLocaleString("en-IN")}${unit ? ` / ${unit}` : ""}`;
+}
+
+function todayIso() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 export function RentalCategoryPage() {
@@ -42,8 +56,12 @@ export function RentalCategoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [dates, setDates] = useState<Record<number, string>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [bookRow, setBookRow] = useState<PublicRentalListing | null>(null);
+  const [bookDate, setBookDate] = useState(todayIso());
+  const [bookTime, setBookTime] = useState("");
+  const [slots, setSlots] = useState<RentalSlot[]>([]);
+  const [slotsLoading, setSlotsLoading] = useState(false);
 
   useEffect(() => {
     if (!location || location === "Add location" || lat == null || lng == null) return;
@@ -71,6 +89,33 @@ export function RentalCategoryPage() {
     };
   }, [token, lat, lng]);
 
+  useEffect(() => {
+    if (!token || !bookRow || bookDate.length < 4) {
+      setSlots([]);
+      return;
+    }
+    let active = true;
+    setSlotsLoading(true);
+    fetchRentalSlots(token, bookRow.id, bookDate)
+      .then((data) => {
+        if (!active) return;
+        setSlots(data.slots || []);
+        setBookTime((prev) => {
+          const stillOpen = (data.slots || []).some((slot) => slot.time === prev && slot.available);
+          return stillOpen ? prev : "";
+        });
+      })
+      .catch(() => {
+        if (active) setSlots([]);
+      })
+      .finally(() => {
+        if (active) setSlotsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, bookRow, bookDate]);
+
   const listings = useMemo(() => {
     if (!category) return rows;
     return rows.filter((row) => {
@@ -82,38 +127,68 @@ export function RentalCategoryPage() {
     });
   }, [category, machinerySub, rows]);
 
-  const book = async (row: PublicRentalListing) => {
+  const openBookNow = (row: PublicRentalListing) => {
     if (!token) {
       setError("Sign in again to book this listing.");
-      return;
-    }
-    const date = dates[row.id] || "";
-    if (date.length < 4) {
-      setError("Choose a date before booking.");
       return;
     }
     if (Number(row.providerUserId) > 0 && Number(row.providerUserId) === Number(user?.id)) {
       setError("You cannot book your own listing.");
       return;
     }
-    setBusyId(row.id);
+    const amount = Number(String(row.dailyRate ?? "").replace(/[^0-9.]/g, ""));
+    if (!Number.isFinite(amount) || amount < 1) {
+      setError("This listing needs a rate before it can be booked.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    setBookDate(todayIso());
+    setBookTime("");
+    setBookRow(row);
+  };
+
+  const submitBookNow = async () => {
+    if (!token || !bookRow) return;
+    if (bookDate.length < 4) {
+      setError("Choose a date.");
+      return;
+    }
+    if (!bookTime) {
+      setError("Choose an available time slot.");
+      return;
+    }
+    setBusyId(bookRow.id);
     setError("");
     setNotice("");
     try {
       await bookPublicRental(token, {
-        listingId: String(row.id),
-        title: row.title,
-        category: row.category,
-        location,
-        date,
-        note: ""
+        listingId: String(bookRow.id),
+        date: bookDate,
+        time: bookTime,
+        location: location === "Add location" ? "" : location
       });
-      setNotice(`${row.title} is booked for ${date}.`);
+      setNotice(`${bookRow.title} requested for ${bookDate} at ${bookTime}. The provider will approve or reject.`);
+      setBookRow(null);
+      navigate("/rentals");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The booking was not saved.");
     } finally {
       setBusyId(null);
     }
+  };
+
+  const addToCart = (row: PublicRentalListing) => {
+    const amount = Number(String(row.dailyRate ?? "").replace(/[^0-9.]/g, ""));
+    addWebRentalCart({
+      listingId: String(row.id),
+      title: row.title,
+      category: row.category,
+      unitPrice: Number.isFinite(amount) && amount > 0 ? amount : 0,
+      quantity: 1,
+      imageUrl: row.imageUrl || undefined
+    });
+    navigate(`/rentals/cart${search}`);
   };
 
   return (
@@ -184,37 +259,65 @@ export function RentalCategoryPage() {
             {Number(row.providerUserId) === Number(user?.id) ? (
               <p className="rentals-note">This is your listing. You can book other providers only.</p>
             ) : (
-            <div className="rentals-card__row">
-              <input
-                type="date"
-                value={dates[row.id] || ""}
-                onChange={(event) => setDates((prev) => ({ ...prev, [row.id]: event.target.value }))}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const amount = Number(String(row.dailyRate ?? "").replace(/[^0-9.]/g, ""));
-                  addWebRentalCart({
-                    listingId: String(row.id),
-                    title: row.title,
-                    category: row.category,
-                    unitPrice: Number.isFinite(amount) && amount > 0 ? amount : 0,
-                    quantity: 1,
-                    imageUrl: row.imageUrl || undefined
-                  });
-                  navigate(`/rentals/cart${search}`);
-                }}
-              >
-                Add to cart
-              </button>
-              <button type="button" disabled={busyId === row.id} onClick={() => void book(row)}>
-                {busyId === row.id ? "Booking…" : "Book"}
-              </button>
-            </div>
+              <div className="rentals-card__row">
+                <button type="button" onClick={() => addToCart(row)}>
+                  Add to Cart
+                </button>
+                <button type="button" disabled={busyId === row.id} onClick={() => openBookNow(row)}>
+                  Book Now
+                </button>
+              </div>
             )}
           </article>
         ))}
       </div>
+
+      {bookRow ? (
+        <div className="rentals-book-sheet" role="dialog" aria-modal="true" aria-label="Book Now">
+          <div className="rentals-book-sheet__panel">
+            <header>
+              <strong>Book Now</strong>
+              <button type="button" className="rentals-book-sheet__close" onClick={() => setBookRow(null)} aria-label="Close">
+                ×
+              </button>
+            </header>
+            <p className="rentals-note">
+              {bookRow.title} · {rateLabel(bookRow)}
+            </p>
+            <label className="rentals-book-sheet__field">
+              <span>Date</span>
+              <input type="date" min={todayIso()} value={bookDate} onChange={(event) => setBookDate(event.target.value)} />
+            </label>
+            <div className="rentals-book-sheet__slots">
+              <span>Available times</span>
+              {slotsLoading ? <p className="rentals-note">Loading slots…</p> : null}
+              {!slotsLoading && slots.length === 0 ? <p className="rentals-note">No slots for this date.</p> : null}
+              <div className="rentals-book-sheet__slot-grid">
+                {slots.map((slot) => (
+                  <button
+                    key={slot.time}
+                    type="button"
+                    className={bookTime === slot.time ? "is-selected" : ""}
+                    disabled={!slot.available}
+                    onClick={() => setBookTime(slot.time)}
+                  >
+                    {slot.time}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="rentals-note">Submitting holds this slot and notifies the provider. Payment is only after they approve (30 minutes).</p>
+            <div className="rentals-card__row">
+              <button type="button" onClick={() => setBookRow(null)}>
+                Cancel
+              </button>
+              <button type="button" disabled={busyId === bookRow.id || !bookTime} onClick={() => void submitBookNow()}>
+                {busyId === bookRow.id ? "Submitting…" : "Submit booking request"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

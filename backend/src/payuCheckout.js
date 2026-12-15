@@ -18,17 +18,24 @@ function envSecret(name) {
 function payuConfig() {
   const key = envSecret("PAYU_MERCHANT_KEY");
   const salt = envSecret("PAYU_MERCHANT_SALT");
+  const saltV2 = envSecret("PAYU_MERCHANT_SALT_V2");
   const live = String(process.env.PAYU_MODE || "test").trim().toLowerCase() === "live";
+  const modeRaw = String(process.env.PAYU_HASH_MODE || "").trim().toLowerCase();
+  // Dual when explicitly requested, or when Salt v2 is present (PayU expects {"v1","v2"}).
+  const hashMode = modeRaw === "dual" || modeRaw === "v1v2" || Boolean(saltV2) ? "dual" : "v1";
   return {
     key,
     salt,
+    saltV2,
+    hashMode,
     live,
     action: live ? "https://secure.payu.in/_payment" : "https://test.payu.in/_payment",
-    saltLen: salt.length
+    saltLen: salt.length,
+    saltV2Len: saltV2.length
   };
 }
 
-/** Always hash/post the same two-decimal amount string (e.g. 1200.00). */
+/** Always hash/post the same two-decimal amount string (e.g. 600.00). */
 function formatPayuAmount(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return "0.00";
@@ -63,12 +70,34 @@ function generatePayUHash(data, salt) {
   return crypto.createHash("sha512").update(hashString).digest("hex");
 }
 
-/** @deprecated use generatePayUHash — kept for call sites that pass a flat options object. */
-function requestHash({ key, salt, txnid, amount, productinfo, firstname, email, udf1, udf2, udf3, udf4, udf5 }) {
-  return generatePayUHash(
-    { key, txnid, amount, productinfo, firstname, email, udf1, udf2, udf3, udf4, udf5 },
-    salt
-  );
+/**
+ * Returns plain hex (v1) or JSON {"v1","v2"} when dual mode / Salt v2 is configured.
+ * PayU accounts that show Expected Hash as {"v1":"..."} require the JSON form.
+ */
+function requestHash({
+  key,
+  salt,
+  saltV2,
+  hashMode,
+  txnid,
+  amount,
+  productinfo,
+  firstname,
+  email,
+  udf1,
+  udf2,
+  udf3,
+  udf4,
+  udf5
+}) {
+  const data = { key, txnid, amount, productinfo, firstname, email, udf1, udf2, udf3, udf4, udf5 };
+  const v1 = generatePayUHash(data, salt);
+  if (hashMode === "dual") {
+    const v2Salt = saltV2 || salt;
+    const v2 = generatePayUHash(data, v2Salt);
+    return JSON.stringify({ v1, v2 });
+  }
+  return v1;
 }
 
 function responseHash({ salt, status, key, txnid, amount, productinfo, firstname, email, additionalCharges }) {
@@ -83,10 +112,16 @@ function responseHashMatches(received, params) {
   if (!raw) return false;
   const expected = responseHash(params);
   if (expected === raw) return true;
+  if (params.saltV2) {
+    const expectedV2 = responseHash({ ...params, salt: params.saltV2 });
+    if (expectedV2 === raw) return true;
+  }
   if (raw.startsWith("{")) {
     try {
       const parsed = JSON.parse(raw);
-      return parsed.v1 === expected || parsed.v2 === expected;
+      const okV1 = parsed.v1 === expected;
+      const okV2 = params.saltV2 ? parsed.v2 === responseHash({ ...params, salt: params.saltV2 }) : false;
+      return okV1 || okV2 || parsed.v1 === expected || parsed.v2 === expected;
     } catch {
       return false;
     }
@@ -112,6 +147,9 @@ function assertPayuSecrets(config) {
   }
   if (config.saltLen !== 32 && config.saltLen !== 64) {
     return `PAYU_MERCHANT_SALT length is ${config.saltLen}; PayU Salt (v1) must be exactly 32 characters. Use Copy Salt from PayU Dashboard → Developers → API Keys.`;
+  }
+  if (config.hashMode === "dual" && config.saltV2 && config.saltV2Len !== 32 && config.saltV2Len !== 64) {
+    return `PAYU_MERCHANT_SALT_V2 length is ${config.saltV2Len}; expected 32 characters.`;
   }
   return null;
 }

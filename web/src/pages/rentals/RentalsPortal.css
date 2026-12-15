@@ -474,6 +474,97 @@
   display: flex;
   gap: 8px;
   margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.rentals-book-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: end center;
+  background: rgba(0, 0, 0, 0.55);
+  padding: 16px;
+}
+
+.rentals-book-sheet__panel {
+  width: min(440px, 100%);
+  background: #1a1d21;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 18px 18px 12px 12px;
+  padding: 16px;
+  margin-bottom: 8px;
+}
+
+.rentals-book-sheet__panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.rentals-book-sheet__close {
+  border: 0;
+  background: transparent;
+  color: #f8fafc;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.rentals-book-sheet__field {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 13px;
+  color: #a8b0b8;
+}
+
+.rentals-book-sheet__field input {
+  background: #262626;
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font: inherit;
+}
+
+.rentals-book-sheet__slots {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #a8b0b8;
+}
+
+.rentals-book-sheet__slot-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rentals-book-sheet__slot-grid button {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #262626;
+  color: #f8fafc;
+  border-radius: 10px;
+  padding: 10px 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rentals-book-sheet__slot-grid button.is-selected {
+  background: #c9ff35;
+  color: #262626;
+  border-color: #c9ff35;
+}
+
+.rentals-book-sheet__slot-grid button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .rentals-card input {

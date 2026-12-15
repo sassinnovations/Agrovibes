@@ -142,6 +142,7 @@ export type ProviderBooking = {
   category: string;
   location: string;
   date: string;
+  time?: string | null;
   note: string;
   status: string;
   createdAt: string;
@@ -149,6 +150,8 @@ export type ProviderBooking = {
   customerPhone: string;
   amount?: number | string | null;
   rateUnit?: string | null;
+  holdExpiresAt?: string | null;
+  paymentDueAt?: string | null;
 };
 
 export async function fetchProviderBookings(token: string) {

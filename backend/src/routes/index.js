@@ -72,6 +72,18 @@ const {
   payuMethod,
   assertPayuSecrets
 } = require("../payuCheckout");
+const {
+  ensureRentalBookingsSchema,
+  expireStaleBookings,
+  getAvailableSlots,
+  createHeldBooking,
+  decideHeldBooking,
+  getPayableBooking,
+  attachPayuTxn,
+  confirmBookingFromPayment,
+  findBookingByPayuTxn,
+  bookingSelectColumns
+} = require("../rentalBookingEngine");
 
 const router = express.Router();
 router.use(require("./plantHealth"));
@@ -10865,6 +10877,7 @@ async function ensurePayuCheckoutTable() {
     `
   );
   await query(`ALTER TABLE payu_checkouts ADD COLUMN IF NOT EXISTS return_url TEXT NOT NULL DEFAULT ''`);
+  await query(`ALTER TABLE payu_checkouts ADD COLUMN IF NOT EXISTS booking_id INT`);
   payuCheckoutTableReady = true;
 }
 
@@ -10877,12 +10890,16 @@ function payuReturnUrl(requested) {
   try {
     const parsed = new URL(String(requested || ""));
     if (allowed.includes(parsed.origin) || parsed.origin === new URL(fallback).origin) {
-      return `${parsed.origin}/rentals/cart`;
+      // Preserve /rentals or /rentals/cart; bare origins fall back to /rentals.
+      if (parsed.pathname.startsWith("/rentals")) {
+        return `${parsed.origin}${parsed.pathname === "/" ? "/rentals" : parsed.pathname}`;
+      }
+      return `${parsed.origin}/rentals`;
     }
   } catch {
     // Use the configured web app.
   }
-  return `${fallback}/rentals/cart`;
+  return `${fallback}/rentals`;
 }
 
 function publicApiBase(req) {
@@ -10906,7 +10923,21 @@ router.post("/v1/payments/payu/checkout", authRequired, async (req, res) => {
       res.status(400).json({ message: "Choose UPI, card, net banking, or wallet." });
       return;
     }
-    const amountNumber = Number(req.body?.amount);
+    let amountNumber = Number(req.body?.amount);
+    let productinfo = cleanText(req.body?.productinfo, 100) || "Cropvibe rental";
+    let bookingId = Number(req.body?.bookingId) || 0;
+    await ensureLearnUsersTable();
+    await ensureRentalBookingsSchema(query, ensureLearnUsersTable);
+    if (bookingId > 0) {
+      try {
+        const booking = await getPayableBooking(query, { bookingId, userId });
+        amountNumber = Number(booking.amount);
+        productinfo = cleanText(booking.title || productinfo, 100) || "Cropvibe rental";
+      } catch (err) {
+        res.status(err.status || 400).json({ message: err.message || "Booking is not payable." });
+        return;
+      }
+    }
     if (!Number.isFinite(amountNumber) || amountNumber < 1) {
       res.status(400).json({ message: "The payable amount must be at least ₹1." });
       return;
@@ -10915,7 +10946,6 @@ router.post("/v1/payments/payu/checkout", authRequired, async (req, res) => {
     const email = cleanText(req.body?.email, 80);
     const firstname = cleanText(req.body?.firstname, 60) || "Customer";
     const phone = String(req.body?.phone || "").replace(/\D/g, "").slice(-10);
-    const productinfo = cleanText(req.body?.productinfo, 100) || "Cropvibe rental";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       res.status(400).json({ message: "PayU needs an email address. Add one on your profile, then try again." });
       return;
@@ -10926,16 +10956,31 @@ router.post("/v1/payments/payu/checkout", authRequired, async (req, res) => {
     await ensurePayuCheckoutTable();
     await query(
       `
-      INSERT INTO payu_checkouts (txnid, user_id, amount, productinfo, firstname, email, phone, method, start_token, status)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'created')
+      INSERT INTO payu_checkouts (txnid, user_id, amount, productinfo, firstname, email, phone, method, start_token, status, booking_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'created', $10)
       `,
-      [txnid, userId, amount, productinfo, firstname, email, phone, String(req.body.method).toLowerCase(), startToken]
+      [
+        txnid,
+        userId,
+        amount,
+        productinfo,
+        firstname,
+        email,
+        phone,
+        String(req.body.method).toLowerCase(),
+        startToken,
+        bookingId > 0 ? bookingId : null
+      ]
     );
     await query(`UPDATE payu_checkouts SET return_url = $2 WHERE txnid = $1`, [txnid, returnUrl]);
+    if (bookingId > 0) {
+      await attachPayuTxn(query, bookingId, txnid);
+    }
     res.json({
       txnid,
       mode: config.live ? "live" : "test",
-      startUrl: `${publicApiBase(req)}/api/v1/payments/payu/start/${startToken}`
+      startUrl: `${publicApiBase(req)}/api/v1/payments/payu/start/${startToken}`,
+      bookingId: bookingId > 0 ? bookingId : undefined
     });
   } catch (error) {
     res.status(500).json({ message: "Could not start PayU checkout", error: error?.message || String(error) });
@@ -10962,10 +11007,12 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
     const productinfo = cleanText(row.productinfo, 100) || "Cropvibe rental";
     const firstname = cleanText(row.firstname, 60) || "Customer";
     const email = cleanText(row.email, 80);
-    // Hash and form must use the identical field strings (amount already "1200.00" style).
+    // Hash and form must use the identical field strings (amount already "600.00" style).
     const hash = requestHash({
       key: config.key,
       salt: config.salt,
+      saltV2: config.saltV2,
+      hashMode: config.hashMode,
       txnid: row.txnid,
       amount,
       productinfo,
@@ -10999,8 +11046,9 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       .filter(([name, value]) => required.has(name) || Boolean(value))
       .map(([name, value]) => `<input type="hidden" name="${escapeAttr(name)}" value="${escapeAttr(value)}" />`)
       .join("");
+    const hashPreview = hash.startsWith("{") ? "dual-json" : hash.slice(0, 12);
     const debug = !config.live
-      ? `<p style="margin-top:20px;font-size:12px;color:#888">test · action=${escapeAttr(config.action)} · key=${escapeAttr(config.key)} · saltLen=${config.saltLen} · amount=${escapeAttr(amount)} · txnid=${escapeAttr(row.txnid)} · hash=${escapeAttr(hash.slice(0, 12))}…</p>`
+      ? `<p style="margin-top:20px;font-size:12px;color:#888">test · action=${escapeAttr(config.action)} · key=${escapeAttr(config.key)} · saltLen=${config.saltLen} · mode=${escapeAttr(config.hashMode)} · amount=${escapeAttr(amount)} · txnid=${escapeAttr(row.txnid)} · hash=${escapeAttr(hashPreview)}…</p>`
       : "";
     // Helmet CSP blocks inline scripts by default, which left this page stuck on "Opening…".
     res.set({
@@ -11055,6 +11103,7 @@ router.post("/v1/payments/payu/callback", async (req, res) => {
       String(body.status || "").toLowerCase() === "success" &&
       responseHashMatches(received, {
         salt: config.salt,
+        saltV2: config.saltV2,
         status: String(body.status || ""),
         key: config.key,
         txnid,
@@ -11070,9 +11119,39 @@ router.post("/v1/payments/payu/callback", async (req, res) => {
         [txnid, paid ? "success" : "failure", cleanText(body.mihpayid, 40)]
       );
     }
-    const target = new URL(returnUrl.includes("/rentals/cart") ? returnUrl : `${returnUrl}/rentals/cart`);
+    let confirmedBooking = null;
+    if (paid) {
+      await ensureRentalBookingsSchema(query, ensureLearnUsersTable);
+      const bookingId = Number(row?.booking_id) || 0;
+      if (bookingId > 0) {
+        confirmedBooking = await confirmBookingFromPayment(query, { bookingId, txnid });
+      } else {
+        const linked = await findBookingByPayuTxn(query, txnid);
+        if (linked?.id) {
+          confirmedBooking = await confirmBookingFromPayment(query, { bookingId: linked.id, txnid });
+        }
+      }
+      if (confirmedBooking) {
+        notifyRentalUser(
+          confirmedBooking.userId || row?.user_id,
+          "Booking confirmed",
+          `${confirmedBooking.title} is confirmed for ${confirmedBooking.date}${confirmedBooking.time ? ` at ${confirmedBooking.time}` : ""}.`,
+          "rental_booking_confirmed"
+        );
+        if (confirmedBooking.providerUserId) {
+          notifyRentalUser(
+            confirmedBooking.providerUserId,
+            "Booking confirmed",
+            `${confirmedBooking.title} is paid and confirmed.`,
+            "rental_booking_confirmed"
+          );
+        }
+      }
+    }
+    const target = new URL(returnUrl.includes("/rentals") ? returnUrl : `${returnUrl.replace(/\/$/, "")}/rentals`);
     target.searchParams.set("payu", paid ? "success" : "failure");
     target.searchParams.set("txnid", txnid);
+    if (confirmedBooking?.id) target.searchParams.set("bookingId", String(confirmedBooking.id));
     res.redirect(302, target.toString());
   } catch {
     res.status(500).send("PayU could not return to Cropvibe.");
@@ -12504,24 +12583,24 @@ function notifyRentalUser(userId, title, body, type) {
 }
 
 async function ensureRentalBookingsTable() {
-  await ensureLearnUsersTable();
-  await query(
-    `
-    CREATE TABLE IF NOT EXISTS rental_bookings (
-      id SERIAL PRIMARY KEY,
-      user_id INT NOT NULL REFERENCES learn_users(id) ON DELETE CASCADE,
-      listing_id TEXT,
-      title TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT '',
-      location TEXT NOT NULL DEFAULT '',
-      booking_date TEXT NOT NULL DEFAULT '',
-      note TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'pending',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-    `
-  );
+  await ensureRentalBookingsSchema(query, ensureLearnUsersTable);
 }
+
+router.get("/v1/rentals/listings/:listingId/slots", authRequired, async (req, res) => {
+  try {
+    const listingId = String(req.params.listingId || "").trim();
+    const date = String(req.query?.date || "").trim().slice(0, 40);
+    if (!listingId || date.length < 4) {
+      res.status(400).json({ message: "Choose a listing and date." });
+      return;
+    }
+    await ensureRentalBookingsTable();
+    const slots = await getAvailableSlots(query, listingId, date);
+    res.json({ date, slots });
+  } catch (error) {
+    res.status(500).json({ message: "Could not load time slots", error: error?.message || String(error) });
+  }
+});
 
 router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
   try {
@@ -12530,24 +12609,51 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
       res.status(401).json({ message: "Invalid auth session" });
       return;
     }
-    const title = String(req.body?.title || "").trim().slice(0, 180);
-    const category = String(req.body?.category || "").trim().slice(0, 80);
+    const listingId = String(req.body?.listingId || "").trim().slice(0, 80);
     const location = String(req.body?.location || "").trim().slice(0, 80);
     const bookingDate = String(req.body?.date || req.body?.bookingDate || "").trim().slice(0, 40);
+    const bookingTime = String(req.body?.time || req.body?.bookingTime || "").trim().slice(0, 20);
     const note = String(req.body?.note || "").trim().slice(0, 500);
-    const listingId = String(req.body?.listingId || "").trim().slice(0, 80);
-    if (title.length < 2 || bookingDate.length < 4) {
-      res.status(400).json({ message: "A booking needs an item and a date." });
-      return;
-    }
     await ensureProviderListingsTable();
     await ensureRentalBookingsTable();
+
+    // Book Now engine: listing + date + time → held slot + provider notify.
+    if (listingId && bookingTime) {
+      try {
+        const created = await createHeldBooking(query, {
+          userId,
+          listingId,
+          location,
+          bookingDate,
+          bookingTime,
+          note
+        });
+        res.status(201).json({ booking: created.booking });
+        if (created.providerUserId > 0) {
+          notifyRentalUser(
+            created.providerUserId,
+            "New booking request",
+            `${created.listingTitle} requested for ${bookingDate} at ${bookingTime}. Approve or reject in provider bookings.`,
+            "rental_booking_created"
+          );
+        }
+        return;
+      } catch (err) {
+        res.status(err.status || 500).json({ message: err.message || "Failed to save booking" });
+        return;
+      }
+    }
+
+    // Legacy cart path (no time): keep creating pending until multi-item checkout moves to the engine.
+    const title = String(req.body?.title || "").trim().slice(0, 180);
+    const category = String(req.body?.category || "").trim().slice(0, 80);
+    if (title.length < 2 || bookingDate.length < 4) {
+      res.status(400).json({ message: "A booking needs an item, a date, and a time slot." });
+      return;
+    }
     let providerUserId = 0;
     if (listingId) {
-      const owner = await query(
-        `SELECT user_id FROM provider_listings WHERE id::text = $1 LIMIT 1`,
-        [listingId]
-      );
+      const owner = await query(`SELECT user_id FROM provider_listings WHERE id::text = $1 LIMIT 1`, [listingId]);
       providerUserId = Number(owner.rows[0]?.user_id) || 0;
       if (providerUserId === userId) {
         res.status(400).json({ message: "You cannot book your own listing." });
@@ -12556,11 +12662,11 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
     }
     const inserted = await query(
       `
-      INSERT INTO rental_bookings (user_id, listing_id, title, category, location, booking_date, note, status)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
-      RETURNING id, title, category, location, booking_date AS "date", note, status, created_at AS "createdAt"
+      INSERT INTO rental_bookings (user_id, listing_id, title, category, location, booking_date, note, status, provider_user_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)
+      RETURNING ${bookingSelectColumns()}
       `,
-      [userId, listingId || null, title, category, location, bookingDate, note]
+      [userId, listingId || null, title, category, location, bookingDate, note, providerUserId || null]
     );
     res.status(201).json({ booking: inserted.rows[0] });
     if (providerUserId > 0) {
@@ -12568,6 +12674,66 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
     }
   } catch (error) {
     res.status(500).json({ message: "Failed to save booking", error: error?.message || String(error) });
+  }
+});
+
+router.post("/v1/rentals/bookings/:id/pay", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const bookingId = Number(req.params.id);
+    if (!Number.isFinite(userId) || userId <= 0 || !Number.isFinite(bookingId) || bookingId <= 0) {
+      res.status(400).json({ message: "Invalid booking" });
+      return;
+    }
+    const config = payuConfig();
+    const secretErr = assertPayuSecrets(config);
+    if (secretErr) {
+      res.status(503).json({ message: secretErr });
+      return;
+    }
+    const method = payuMethod(req.body?.method);
+    if (!method) {
+      res.status(400).json({ message: "Choose UPI, card, net banking, or wallet." });
+      return;
+    }
+    await ensureRentalBookingsTable();
+    const booking = await getPayableBooking(query, { bookingId, userId });
+    const profile = await query(
+      `SELECT full_name, email, phone FROM learn_users WHERE id = $1 LIMIT 1`,
+      [userId]
+    );
+    const email = cleanText(req.body?.email || profile.rows[0]?.email, 80);
+    const firstname = cleanText(req.body?.firstname || profile.rows[0]?.full_name, 60) || "Customer";
+    const phone = String(req.body?.phone || profile.rows[0]?.phone || "").replace(/\D/g, "").slice(-10);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ message: "PayU needs an email address. Add one on your profile, then try again." });
+      return;
+    }
+    const amount = formatPayuAmount(booking.amount);
+    const productinfo = cleanText(booking.title, 100) || "Cropvibe rental";
+    const txnid = `cv${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`.slice(0, 25);
+    const startToken = crypto.randomBytes(24).toString("hex");
+    const returnUrl = payuReturnUrl(req.body?.returnUrl || `${String(process.env.WEB_APP_URL || "").replace(/\/$/, "")}/rentals`);
+    await ensurePayuCheckoutTable();
+    await query(
+      `
+      INSERT INTO payu_checkouts (txnid, user_id, amount, productinfo, firstname, email, phone, method, start_token, status, booking_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'created', $10)
+      `,
+      [txnid, userId, amount, productinfo, firstname, email, phone, String(req.body.method).toLowerCase(), startToken, bookingId]
+    );
+    await query(`UPDATE payu_checkouts SET return_url = $2 WHERE txnid = $1`, [txnid, returnUrl]);
+    await attachPayuTxn(query, bookingId, txnid);
+    res.json({
+      txnid,
+      mode: config.live ? "live" : "test",
+      startUrl: `${publicApiBase(req)}/api/v1/payments/payu/start/${startToken}`,
+      bookingId,
+      amount,
+      paymentDueAt: booking.paymentDueAt
+    });
+  } catch (error) {
+    res.status(error.status || 500).json({ message: error.message || "Could not start payment" });
   }
 });
 
@@ -12579,18 +12745,10 @@ router.get("/v1/rentals/bookings", authRequired, async (req, res) => {
       return;
     }
     await ensureRentalBookingsTable();
+    await expireStaleBookings(query);
     const result = await query(
       `
-      SELECT
-        id,
-        listing_id AS "listingId",
-        title,
-        category,
-        location,
-        booking_date AS "date",
-        note,
-        status,
-        created_at AS "createdAt"
+      SELECT ${bookingSelectColumns()}
       FROM rental_bookings
       WHERE user_id = $1
       ORDER BY created_at DESC
@@ -12613,6 +12771,7 @@ router.get("/v1/provider/bookings", authRequired, async (req, res) => {
     }
     await ensureProviderListingsTable();
     await ensureRentalBookingsTable();
+    await expireStaleBookings(query);
     const result = await query(
       `
       SELECT *
@@ -12624,12 +12783,15 @@ router.get("/v1/provider/bookings", authRequired, async (req, res) => {
           b.category,
           b.location,
           b.booking_date AS "date",
+          b.booking_time AS "time",
           b.note,
           b.status,
+          b.amount,
+          b.hold_expires_at AS "holdExpiresAt",
+          b.payment_due_at AS "paymentDueAt",
           b.created_at AS "createdAt",
           u.full_name AS "customerName",
           u.phone AS "customerPhone",
-          l.daily_rate AS "amount",
           l.rate_unit AS "rateUnit"
         FROM rental_bookings b
         JOIN provider_listings l
@@ -12670,44 +12832,36 @@ router.patch("/v1/provider/bookings/:id", authRequired, async (req, res) => {
     }
     await ensureProviderListingsTable();
     await ensureRentalBookingsTable();
-    const owned = await query(
-      `
-      SELECT b.id, b.user_id AS "customerId", b.title
-      FROM rental_bookings b
-      JOIN provider_listings l
-        ON l.user_id = $2
-       AND (
-         NULLIF(b.listing_id, '') = l.id::text
-         OR lower(b.title) = lower(l.title)
-       )
-      WHERE b.id = $1
-      LIMIT 1
-      `,
-      [bookingId, userId]
-    );
-    if (!owned.rows[0]) {
-      res.status(404).json({ message: "Booking not found" });
-      return;
+    const decided = await decideHeldBooking(query, {
+      bookingId,
+      providerUserId: userId,
+      status: status === "approved" ? "approved" : "rejected"
+    });
+    res.json({ booking: decided.booking });
+    if (decided.next === "rejected") {
+      notifyRentalUser(
+        decided.customerId,
+        "Booking declined",
+        `${decided.title} was declined by the provider.`,
+        "rental_booking_rejected"
+      );
+    } else {
+      notifyRentalUser(
+        decided.customerId,
+        "Payment required",
+        `${decided.title} was approved. Complete payment within 30 minutes to confirm.`,
+        "rental_booking_payment_due"
+      );
     }
-    const updated = await query(
-      `UPDATE rental_bookings SET status = $2 WHERE id = $1 RETURNING id, status`,
-      [bookingId, status]
-    );
-    res.json({ booking: updated.rows[0] });
-    notifyRentalUser(
-      owned.rows[0].customerId,
-      status === "approved" ? "Booking approved" : "Booking declined",
-      `${owned.rows[0].title} is ${status}.`,
-      status === "approved" ? "rental_booking_approved" : "rental_booking_rejected"
-    );
   } catch (error) {
-    res.status(500).json({ message: "Failed to update booking", error: error?.message || String(error) });
+    res.status(error.status || 500).json({ message: error.message || "Failed to update booking" });
   }
 });
 
 router.get("/v1/admin/bookings", authRequired, requireRole("admin"), async (req, res) => {
   try {
     await ensureRentalBookingsTable();
+    await expireStaleBookings(query);
     const result = await query(
       `
       SELECT
@@ -12716,6 +12870,7 @@ router.get("/v1/admin/bookings", authRequired, requireRole("admin"), async (req,
         b.category,
         b.location,
         b.booking_date AS "date",
+        b.booking_time AS "time",
         b.note,
         b.status,
         b.created_at AS "createdAt",
@@ -12728,6 +12883,15 @@ router.get("/v1/admin/bookings", authRequired, requireRole("admin"), async (req,
       LIMIT 200
       `
     );
+    const label = (status) => {
+      const s = String(status || "pending").toLowerCase();
+      if (s === "confirmed" || s === "approved") return "Confirmed";
+      if (s === "rejected") return "Rejected";
+      if (s === "payment_pending") return "Payment pending";
+      if (s === "held") return "Awaiting provider";
+      if (s === "expired") return "Expired";
+      return "Pending";
+    };
     res.json({
       bookings: result.rows.map((row) => ({
         id: row.id,
@@ -12735,8 +12899,8 @@ router.get("/v1/admin/bookings", authRequired, requireRole("admin"), async (req,
         category: row.category || "Rental",
         location: row.location || "",
         date: row.date || "",
-        note: row.note || "",
-        status: String(row.status || "pending").toLowerCase() === "approved" ? "Approved" : "Pending",
+        note: [row.time, row.note].filter(Boolean).join(" · "),
+        status: label(row.status),
         createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null,
         customerName: row.customerName || "Customer",
         customerEmail: row.customerEmail || "",

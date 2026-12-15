@@ -79,8 +79,9 @@ export function ProviderRentalPage() {
     if (!token) return;
     setBusyId(id);
     try {
-      await decideProviderBooking(token, id, status);
-      setBookings((rows) => rows.map((row) => (row.id === id ? { ...row, status } : row)));
+      const result = await decideProviderBooking(token, id, status);
+      const nextStatus = result.booking?.status || (status === "approved" ? "payment_pending" : "rejected");
+      setBookings((rows) => rows.map((row) => (row.id === id ? { ...row, status: nextStatus } : row)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update the booking.");
     } finally {
@@ -167,7 +168,22 @@ export function ProviderRentalPage() {
           <p>Customer bookings will appear here.</p>
         ) : (
           <div className="provider-list">
-            {bookings.map((row) => (
+            {bookings.map((row) => {
+              const status = String(row.status || "pending").toLowerCase();
+              const awaiting = status === "held" || status === "pending";
+              const statusLabel =
+                status === "held"
+                  ? "Awaiting your decision"
+                  : status === "payment_pending"
+                    ? "Waiting for customer payment"
+                    : status === "confirmed"
+                      ? "Confirmed"
+                      : status === "expired"
+                        ? "Expired"
+                        : status
+                          ? status.charAt(0).toUpperCase() + status.slice(1)
+                          : "Pending";
+              return (
               <article key={row.id} className="provider-card">
                 <strong>{row.title}</strong>
                 <span>
@@ -175,18 +191,21 @@ export function ProviderRentalPage() {
                   {row.customerPhone ? ` · ${row.customerPhone}` : ""}
                 </span>
                 <span>
-                  {row.date || "Date not set"} · {row.location || "Location not set"}
+                  {row.date || "Date not set"}
+                  {row.time ? ` · ${row.time}` : ""}
+                  {` · ${row.location || "Location not set"}`}
                 </span>
                 {row.note ? <span>{row.note}</span> : null}
-                <em>{row.status ? row.status.charAt(0).toUpperCase() + row.status.slice(1) : "Pending"}</em>
-                {String(row.status || "pending").toLowerCase() === "pending" ? (
+                <em>{statusLabel}</em>
+                {awaiting ? (
                   <div className="provider-card__actions">
                     <button type="button" disabled={busyId === row.id} onClick={() => void decide(row.id, "rejected")}>Reject</button>
                     <button type="button" disabled={busyId === row.id} onClick={() => void decide(row.id, "approved")}>Approve</button>
                   </div>
                 ) : null}
               </article>
-            ))}
+              );
+            })}
           </div>
         )
       ) : null}
