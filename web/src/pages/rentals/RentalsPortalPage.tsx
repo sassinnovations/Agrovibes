@@ -88,6 +88,12 @@ export function RentalsPortalPage() {
   const [payBusyId, setPayBusyId] = useState<number | null>(null);
   const [payError, setPayError] = useState("");
   const [payNotice, setPayNotice] = useState("");
+  const profileEmail = isEmail(user?.email || "") ? String(user?.email).trim() : "";
+  const [payEmail, setPayEmail] = useState(profileEmail);
+
+  useEffect(() => {
+    if (profileEmail && !payEmail) setPayEmail(profileEmail);
+  }, [payEmail, profileEmail]);
 
   useEffect(() => {
     if (location !== "Add location") return;
@@ -161,9 +167,9 @@ export function RentalsPortalPage() {
 
   const payBooking = async (booking: CustomerRentalBooking) => {
     if (!token) return;
-    const email = String(user?.email || "").trim();
+    const email = payEmail.trim();
     if (!isEmail(email)) {
-      setPayError("Add a valid email on your profile before paying.");
+      setPayError("Enter a valid email for PayU, such as name@gmail.com.");
       return;
     }
     setPayBusyId(booking.id);
@@ -183,6 +189,8 @@ export function RentalsPortalPage() {
       setPayBusyId(null);
     }
   };
+
+  const hasPaymentDue = bookings.some((row) => String(row.status || "").toLowerCase() === "payment_pending");
 
   return (
     <section className="rentals-portal">
@@ -299,6 +307,21 @@ export function RentalsPortalPage() {
       </div>
       {payError ? <p className="rentals-error">{payError}</p> : null}
       {payNotice ? <p className="rentals-note">{payNotice}</p> : null}
+      {hasPaymentDue ? (
+        <label className="rentals-book-sheet__field">
+          <span>Email for PayU</span>
+          <input
+            type="email"
+            value={payEmail}
+            onChange={(event) => setPayEmail(event.target.value)}
+            placeholder="name@gmail.com"
+            autoComplete="email"
+          />
+          {!isEmail(payEmail) ? (
+            <span className="rentals-note">PayU needs an email. Your profile may have a phone number there instead.</span>
+          ) : null}
+        </label>
+      ) : null}
       {bookings.length === 0 ? (
         <p className="rentals-note">Use Book Now on a listing to request a slot. Approved bookings show a 30-minute Pay button here.</p>
       ) : (
