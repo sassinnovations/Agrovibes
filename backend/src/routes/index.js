@@ -11121,6 +11121,7 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
 </body>
 </html>`);
   } catch (error) {
+    console.error("[PayU] start failed", error?.message || error);
     res.status(500).send("Could not open PayU.");
   }
 });

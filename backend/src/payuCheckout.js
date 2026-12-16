@@ -71,8 +71,10 @@ function generatePayUHash(data, salt) {
 }
 
 /**
- * Returns plain hex (v1) or JSON {"v1","v2"} when dual mode / Salt v2 is configured.
+ * Returns plain hex (v1), JSON {"v1"} when dual is on but Salt v2 is empty,
+ * or JSON {"v1","v2"} when a separate Salt v2 is configured.
  * PayU accounts that show Expected Hash as {"v1":"..."} require the JSON form.
+ * Do not invent a V2 salt; omit v2 until the dashboard salt is set.
  */
 function requestHash({
   key,
@@ -107,14 +109,8 @@ function requestHash({
   const v1 = generatePayUHash(data, salt);
 
   if (hashMode === "dual") {
-    if (!saltV2) {
-      throw new Error(
-        "Dual hash requires a separate PayU V2 Salt."
-      );
-    }
-
+    if (!saltV2) return JSON.stringify({ v1 });
     const v2 = generatePayUHash(data, saltV2);
-
     return JSON.stringify({ v1, v2 });
   }
 
