@@ -90,13 +90,34 @@ function requestHash({
   udf4,
   udf5
 }) {
-  const data = { key, txnid, amount, productinfo, firstname, email, udf1, udf2, udf3, udf4, udf5 };
+  const data = {
+    key,
+    txnid,
+    amount,
+    productinfo,
+    firstname,
+    email,
+    udf1,
+    udf2,
+    udf3,
+    udf4,
+    udf5
+  };
+
   const v1 = generatePayUHash(data, salt);
+
   if (hashMode === "dual") {
-    const v2Salt = saltV2 || salt;
-    const v2 = generatePayUHash(data, v2Salt);
+    if (!saltV2) {
+      throw new Error(
+        "Dual hash requires a separate PayU V2 Salt."
+      );
+    }
+
+    const v2 = generatePayUHash(data, saltV2);
+
     return JSON.stringify({ v1, v2 });
   }
+
   return v1;
 }
 

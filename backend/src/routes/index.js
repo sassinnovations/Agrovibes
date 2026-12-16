@@ -11008,6 +11008,25 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
     const firstname = cleanText(row.firstname, 60) || "Customer";
     const email = cleanText(row.email, 80);
     // Hash and form must use the identical field strings (amount already "600.00" style).
+    const udf = {
+      udf1: "",
+      udf2: "",
+      udf3: "",
+      udf4: "",
+      udf5: ""
+    };
+    console.log("[PayU Debug]", {
+      key: config.key,
+      saltLength: config.saltLen,
+      saltV2Length: config.saltV2Len,
+      hashMode: config.hashMode,
+      txnid: row.txnid,
+      amount,
+      productinfo,
+      firstname,
+      email,
+      udf
+    });
     const hash = requestHash({
       key: config.key,
       salt: config.salt,
@@ -11017,7 +11036,8 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       amount,
       productinfo,
       firstname,
-      email
+      email,
+      ...udf
     });
     const method = payuMethod(row.method);
     const callback = `${publicApiBase(req)}/api/v1/payments/payu/callback`;
@@ -11029,6 +11049,7 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       firstname,
       email,
       phone: row.phone || "",
+      ...udf,
       surl: callback,
       furl: callback,
       hash,
@@ -11040,8 +11061,23 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
         .replace(/&/g, "&amp;")
         .replace(/"/g, "&quot;")
         .replace(/</g, "&lt;");
-    // Keep empty strings out, but never drop hash/key/amount/txnid.
-    const required = new Set(["key", "txnid", "amount", "productinfo", "firstname", "email", "hash", "surl", "furl"]);
+    // Keep empty UDF slots in the form so they match the hash inputs.
+    const required = new Set([
+      "key",
+      "txnid",
+      "amount",
+      "productinfo",
+      "firstname",
+      "email",
+      "udf1",
+      "udf2",
+      "udf3",
+      "udf4",
+      "udf5",
+      "hash",
+      "surl",
+      "furl"
+    ]);
     const inputs = Object.entries(fields)
       .filter(([name, value]) => required.has(name) || Boolean(value))
       .map(([name, value]) => `<input type="hidden" name="${escapeAttr(name)}" value="${escapeAttr(value)}" />`)
