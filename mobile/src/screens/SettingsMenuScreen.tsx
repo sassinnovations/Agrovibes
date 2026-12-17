@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../auth/AuthContext";
@@ -9,6 +9,7 @@ import { useLanguage } from "../localization/LanguageContext";
 import { APP_BLACK, APP_LIME, APP_TEXT, APP_TEXT_MUTED } from "../theme/appColors";
 import { AccountCenterBottomSheet } from "../components/accountCenter/AccountCenterBottomSheet";
 import { useAndroidNestedStackBack } from "../navigation/useAndroidScreenBack";
+import { syncProviderRegistrationFromApi, type ProviderApprovalStatus } from "../services/providerWorkflow";
 
 const BG = APP_BLACK;
 const CARD = "#303132";
@@ -101,9 +102,41 @@ function SettingsRowList({ items }: { items: SettingsRowItem[] }) {
 export function SettingsMenuScreen() {
   useAndroidNestedStackBack();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
-  const { signOut } = useAuth();
+  const { signOut, token } = useAuth();
   const { t, language } = useLanguage();
   const [accountCenterOpen, setAccountCenterOpen] = useState(false);
+  const [providerStatus, setProviderStatus] = useState<ProviderApprovalStatus>("not_submitted");
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void syncProviderRegistrationFromApi(token)
+        .then((next) => {
+          if (active) setProviderStatus(next);
+        })
+        .catch(() => {
+          if (active) setProviderStatus("not_submitted");
+        });
+      return () => {
+        active = false;
+      };
+    }, [token])
+  );
+
+  const openProviderHub = () => {
+    if (providerStatus === "approved" || providerStatus === "pending") {
+      navigation.navigate("ProviderMain", { screen: "Overview" });
+      return;
+    }
+    navigation.navigate("ProviderOnboarding");
+  };
+
+  const providerSubtitle =
+    providerStatus === "approved"
+      ? t("providerHubSubOpen")
+      : providerStatus === "pending"
+        ? t("providerHubSubPending")
+        : t("providerHubSubJoin");
 
   const openSaved = () => navigation.navigate("SavedSettings");
 
@@ -255,6 +288,17 @@ export function SettingsMenuScreen() {
             title={labels.accountCenter}
             subtitle={labels.accountCenterSub}
             onPress={() => setAccountCenterOpen(true)}
+            showDivider={false}
+          />
+        </SettingsSection>
+
+        <SettingsSection title={t("providerHubTitle")}>
+          <SettingsRow
+            icon="construct-outline"
+            title={providerStatus === "approved" ? "Provider Dashboard" : t("providerHubTitle")}
+            subtitle={providerSubtitle}
+            trailing={providerStatus === "approved" ? "Active" : providerStatus === "pending" ? "Pending" : undefined}
+            onPress={openProviderHub}
             showDivider={false}
           />
         </SettingsSection>

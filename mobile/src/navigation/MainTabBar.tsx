@@ -23,10 +23,22 @@ import { stripLegacyCloudinaryUrl } from "../utils/mediaUrls";
 
 type Props = BottomTabBarProps & { onCreatePress: () => void; createFocused?: boolean };
 
-const TAB_BG = APP_BLACK;
-const MUTED = "#b9bec3";
+const TAB_BG = "#141714";
+const MUTED = "#9ba6a0";
 const BRAND_ACCENT = APP_LIME;
 const TAB_ICON_SIZE = 24;
+
+function TabChatIcon({ focused }: { focused: boolean }) {
+  return (
+    <View style={[styles.chatIconPill, focused ? styles.chatIconPillActive : styles.chatIconPillIdle]}>
+      <Ionicons
+        name={focused ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"}
+        size={19}
+        color={focused ? "#121412" : "#e2eae5"}
+      />
+    </View>
+  );
+}
 
 const BOTTOM_TAB_ICONS = {
   messages: {
@@ -325,7 +337,7 @@ export function MainTabBar({ state, navigation, onCreatePress, createFocused = f
           showBadge={messageUnreadCount}
           dimmed={isAccountDeactivated}
         >
-          <TabSvgIcon focused={messagesFocused} icons={BOTTOM_TAB_ICONS.messages} fallbackName="chatbubble-outline" />
+          <TabChatIcon focused={messagesFocused} />
         </TabSlot>
 
         {/* Was Learn */}
@@ -375,28 +387,29 @@ export function MainTabBar({ state, navigation, onCreatePress, createFocused = f
 const styles = StyleSheet.create({
   wrap: {
     backgroundColor: TAB_BG,
-    borderTopWidth: 0,
-    paddingTop: 5
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255,255,255,0.09)",
+    paddingTop: 6
   },
   row: {
     flexDirection: "row",
     alignItems: "stretch",
     justifyContent: "space-between",
-    paddingHorizontal: 6
+    paddingHorizontal: 8
   },
   tabItem: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
     minWidth: 0,
-    paddingVertical: 8,
+    paddingVertical: 7,
     paddingHorizontal: 2
   },
   tabItemFocused: {
     borderTopWidth: 2,
     borderTopColor: BRAND_ACCENT,
-    marginTop: -2,
-    paddingTop: 1
+    marginTop: -6,
+    paddingTop: 11
   },
   tabItemDimmed: {
     opacity: DEACTIVATED_CHROME_OPACITY
@@ -407,14 +420,34 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   tabIconBox: {
-    width: TAB_ICON_SIZE,
-    height: TAB_ICON_SIZE,
+    minWidth: TAB_ICON_SIZE,
+    height: 28,
     alignItems: "center",
     justifyContent: "center"
   },
+  chatIconPill: {
+    width: 38,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1
+  },
+  chatIconPillActive: {
+    backgroundColor: BRAND_ACCENT,
+    borderColor: BRAND_ACCENT,
+    shadowColor: BRAND_ACCENT,
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 }
+  },
+  chatIconPillIdle: {
+    backgroundColor: "rgba(255,255,255,0.06)",
+    borderColor: "rgba(255,255,255,0.12)"
+  },
   logoIconBox: {
     width: 66,
-    height: 17.3271484375,
+    height: 28,
     alignItems: "center",
     justifyContent: "center"
   },
@@ -437,38 +470,38 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.35)"
   },
   tabLabel: {
-    marginTop: 2,
-    fontSize: Platform.OS === "web" ? 8 : 9,
-    lineHeight: 11,
-    fontWeight: "500",
+    marginTop: 3,
+    fontSize: 10,
+    lineHeight: 12,
+    fontWeight: "600",
     color: MUTED
   },
-  tabLabelActive: { color: BRAND_ACCENT, fontWeight: "600" },
+  tabLabelActive: { color: BRAND_ACCENT, fontWeight: "700" },
   badge: {
     position: "absolute",
     top: -5,
     right: -8,
-    minWidth: 14,
-    height: 14,
+    minWidth: 16,
+    height: 16,
     backgroundColor: APP_LIME,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: TAB_BG
   },
   badgeRound: {
-    width: 14,
-    borderRadius: 7,
+    width: 16,
+    borderRadius: 8,
     paddingHorizontal: 0
   },
   badgeWide: {
-    borderRadius: 7,
-    paddingHorizontal: 3
+    borderRadius: 8,
+    paddingHorizontal: 4
   },
   badgeText: {
     color: APP_BLACK,
-    fontSize: 8,
+    fontSize: 9,
     fontWeight: "800",
-    lineHeight: 10
+    lineHeight: 11
   }
 });

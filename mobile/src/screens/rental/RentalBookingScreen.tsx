@@ -75,6 +75,9 @@ export function RentalBookingScreen() {
             <Text style={styles.doneBody}>
               {title} is requested for {date.trim()} in {location}. You can track it from Rentals.
             </Text>
+            <Pressable style={[styles.button, { marginTop: 16 }]} onPress={() => navigation.goBack()}>
+              <Text style={styles.buttonText}>Back to Rentals</Text>
+            </Pressable>
           </View>
         ) : (
           <>

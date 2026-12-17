@@ -537,12 +537,62 @@ export async function handleNotificationResponse(
     schedule(() => {
       if (navigationRef.isReady()) navigationRef.navigate("ProviderOnboarding");
     });
+  } else if (type === "provider_kyc_submitted") {
+    schedule(() => {
+      if (navigationRef.isReady()) navigationRef.navigate("Main", { screen: "Profile" });
+    });
+  } else if (
+    type.startsWith("rental_listing_")
+  ) {
+    schedule(() => {
+      if (navigationRef.isReady()) navigationRef.navigate("ProviderMain", { screen: "Listing" });
+    });
+  } else if (
+    type === "rental_booking_created" ||
+    (type === "rental_booking_confirmed" && String(data.body || "").toLowerCase().includes("paid and confirmed"))
+  ) {
+    const bodyText = String(data.body || "").trim();
+    const titleMatch = bodyText.match(/^(.+?)\s+(?:requested for|is paid and confirmed|was booked)/i);
+    const focusTitle = titleMatch?.[1]?.trim() || undefined;
+    const bookingStatus = type === "rental_booking_confirmed" ? "Confirmed" : "Pending";
+    schedule(() => {
+      if (navigationRef.isReady()) {
+        navigationRef.navigate("ProviderMain", {
+          screen: "Rental",
+          params: {
+            initialTab: "bookings",
+            bookingStatus,
+            focusBookingTitle: focusTitle,
+            navNonce: Date.now()
+          }
+        });
+      }
+    });
+  } else if (type.startsWith("rental_") || type.includes("booking") || type.includes("listing")) {
+    const bodyText = String(data.body || "").trim();
+    const titleMatch = bodyText.match(/^(?:your (?:booking )?request for\s+)?(.+?)\s+(?:was approved|was declined|is confirmed|is approved|on \d)/i);
+    const focusTitle = titleMatch?.[1]?.trim() || undefined;
+    schedule(() => {
+      if (navigationRef.isReady()) {
+        navigationRef.navigate("Main", {
+          screen: "Search",
+          params: {
+            focusBookings: true,
+            focusTitle,
+            navNonce: Date.now()
+          }
+        });
+      }
+    });
   } else if (type === "weather_alert") {
     schedule(() => navigateToWeather(), "Weather");
   } else if (type === "plant_rescan") {
     const plantId = Number(data.plantId);
     schedule(() => (Number.isFinite(plantId) && plantId > 0 ? navigateToPlantHealthPlant(plantId) : navigateToPlantHealth()));
   } else if (FOLLOW_NOTIFICATION_TYPES.has(type)) {
+    scheduleOpenNotificationsSheet();
+    scheduled = true;
+  } else if (type) {
     scheduleOpenNotificationsSheet();
     scheduled = true;
   }

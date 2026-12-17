@@ -45,6 +45,8 @@ Notifications.setNotificationHandler({
     if (type === "call_cancelled") {
       return {
         shouldShowAlert: false,
+        shouldShowBanner: false,
+        shouldShowList: false,
         shouldPlaySound: false,
         shouldSetBadge: false,
         priority: Notifications.AndroidNotificationPriority.MIN
@@ -55,6 +57,8 @@ Notifications.setNotificationHandler({
     if (isIncomingCall || isDirectMessage) {
       return {
         shouldShowAlert: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
         shouldPlaySound: true,
         shouldSetBadge: !isIncomingCall,
         priority: Notifications.AndroidNotificationPriority.MAX
@@ -62,6 +66,8 @@ Notifications.setNotificationHandler({
     }
     return {
       shouldShowAlert: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
       shouldPlaySound: true,
       shouldSetBadge: true,
       priority: Notifications.AndroidNotificationPriority.HIGH

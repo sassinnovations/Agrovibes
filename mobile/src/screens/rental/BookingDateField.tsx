@@ -17,12 +17,14 @@ export function BookingDateField({
   value,
   onChange,
   label = "Date you need it",
-  plain = false
+  plain = false,
+  dark = false
 }: {
   value: string;
   onChange: (value: string) => void;
   label?: string;
   plain?: boolean;
+  dark?: boolean;
 }) {
   const today = startOfDay(new Date());
   const [open, setOpen] = useState(false);
@@ -46,11 +48,17 @@ export function BookingDateField({
     <>
       {plain ? null : <Text style={styles.label}>{label}</Text>}
       <Pressable style={plain ? styles.plainField : styles.field} onPress={() => setOpen(true)} accessibilityRole="button">
-        {plain ? <Ionicons name="calendar-outline" size={18} color="#6b7280" /> : <Ionicons name="calendar-outline" size={18} color={APP_LIME} />}
+        {plain ? (
+          <Ionicons name="calendar-outline" size={18} color={dark ? APP_LIME : "#6b7280"} />
+        ) : (
+          <Ionicons name="calendar-outline" size={18} color={APP_LIME} />
+        )}
         {plain ? (
           <View>
-            <Text style={styles.plainLabel}>{label}</Text>
-            <Text style={[styles.plainValue, value ? null : styles.plainPlaceholder]}>{value || "Select"}</Text>
+            <Text style={[styles.plainLabel, dark ? styles.plainLabelDark : null]}>{label}</Text>
+            <Text style={[styles.plainValue, dark ? styles.plainValueDark : null, value ? null : (dark ? styles.plainPlaceholderDark : styles.plainPlaceholder)]}>
+              {value || "Select"}
+            </Text>
           </View>
         ) : (
           <Text style={[styles.fieldText, value ? null : styles.placeholder]}>{value || "Choose a date"}</Text>
@@ -126,8 +134,11 @@ const styles = StyleSheet.create({
   placeholder: { color: APP_TEXT_MUTED, fontWeight: "600" },
   plainField: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
   plainLabel: { color: "#6b7280", fontSize: 12, fontWeight: "600" },
+  plainLabelDark: { color: APP_TEXT_MUTED },
   plainValue: { color: "#1a1a1a", fontSize: 14, fontWeight: "700", marginTop: 2 },
+  plainValueDark: { color: APP_TEXT },
   plainPlaceholder: { color: "#9ca3af", fontWeight: "600" },
+  plainPlaceholderDark: { color: APP_TEXT_MUTED, fontWeight: "600" },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
   sheet: {
     backgroundColor: "#1c1c1c",

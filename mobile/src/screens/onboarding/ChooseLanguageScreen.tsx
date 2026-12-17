@@ -22,7 +22,7 @@ export function ChooseLanguageScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { user, updateUser } = useAuth();
   const { t, setLanguage, language } = useLanguage();
-  const [selected, setSelected] = React.useState(language || "English");
+  const [selected, setSelected] = React.useState<string>(language || "English");
 
   const finish = async () => {
     const appLang = toAppLanguage(selected);

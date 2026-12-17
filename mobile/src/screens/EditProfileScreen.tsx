@@ -278,7 +278,11 @@ export function EditProfileScreen() {
           throw new Error("Could not upload the cover photo. Please try again.");
         }
       }
-      const persistedPatch = { ...payload, coverUrl: finalCoverUrl || undefined };
+      const persistedPatch = {
+        ...payload,
+        username: usernamePayload ?? undefined,
+        coverUrl: finalCoverUrl || undefined
+      };
       if (token) {
         const updated = await updateMyProfile(token, { ...payload, coverUrl: finalCoverUrl });
         const nextToken = updated.token || token;

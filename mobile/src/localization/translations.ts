@@ -1,5 +1,6 @@
 import { APP_STRINGS_EN, APP_STRINGS_HI, APP_STRINGS_TE, APP_STRINGS_KN, APP_STRINGS_ML, APP_STRINGS_TA, APP_STRINGS_MR, APP_STRINGS_BN } from "./appStrings";
 import { COMMON_UI_EN, COMMON_UI_HI, COMMON_UI_TE, COMMON_UI_KN, COMMON_UI_ML, COMMON_UI_TA, COMMON_UI_MR, COMMON_UI_BN } from "./commonUiStrings";
+import { REDESIGN_STRINGS } from "./redesignStrings";
 
 export type AppLanguage = "English" | "Hindi" | "Telugu" | "Kannada" | "Malayalam" | "Tamil" | "Marathi" | "Bengali";
 
@@ -587,14 +588,14 @@ const ONBOARDING_BN: typeof ONBOARDING_EN = {
 };
 
 export const TRANSLATIONS: Record<AppLanguage, Record<string, string>> = {
-  English: { ...ONBOARDING_EN, ...APP_STRINGS_EN, ...COMMON_UI_EN },
-  Hindi: { ...ONBOARDING_HI, ...APP_STRINGS_HI, ...COMMON_UI_HI },
-  Telugu: { ...ONBOARDING_TE, ...APP_STRINGS_TE, ...COMMON_UI_TE },
-  Kannada: { ...ONBOARDING_KN, ...APP_STRINGS_KN, ...COMMON_UI_KN },
-  Malayalam: { ...ONBOARDING_ML, ...APP_STRINGS_ML, ...COMMON_UI_ML },
-  Tamil: { ...ONBOARDING_TA, ...APP_STRINGS_TA, ...COMMON_UI_TA },
-  Marathi: { ...ONBOARDING_MR, ...APP_STRINGS_MR, ...COMMON_UI_MR },
-  Bengali: { ...ONBOARDING_BN, ...APP_STRINGS_BN, ...COMMON_UI_BN }
+  English: { ...ONBOARDING_EN, ...APP_STRINGS_EN, ...COMMON_UI_EN, ...REDESIGN_STRINGS.English },
+  Hindi: { ...ONBOARDING_HI, ...APP_STRINGS_HI, ...COMMON_UI_HI, ...REDESIGN_STRINGS.Hindi },
+  Telugu: { ...ONBOARDING_TE, ...APP_STRINGS_TE, ...COMMON_UI_TE, ...REDESIGN_STRINGS.Telugu },
+  Kannada: { ...ONBOARDING_KN, ...APP_STRINGS_KN, ...COMMON_UI_KN, ...REDESIGN_STRINGS.Kannada },
+  Malayalam: { ...ONBOARDING_ML, ...APP_STRINGS_ML, ...COMMON_UI_ML, ...REDESIGN_STRINGS.Malayalam },
+  Tamil: { ...ONBOARDING_TA, ...APP_STRINGS_TA, ...COMMON_UI_TA, ...REDESIGN_STRINGS.Tamil },
+  Marathi: { ...ONBOARDING_MR, ...APP_STRINGS_MR, ...COMMON_UI_MR, ...REDESIGN_STRINGS.Marathi },
+  Bengali: { ...ONBOARDING_BN, ...APP_STRINGS_BN, ...COMMON_UI_BN, ...REDESIGN_STRINGS.Bengali }
 };
 
 export const I18N_RESOURCES = {
