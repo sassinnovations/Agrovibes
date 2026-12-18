@@ -28,6 +28,47 @@ function todayIso() {
   return `${y}-${m}-${day}`;
 }
 
+function isDatePast(date: string) {
+  return Boolean(date) && date < todayIso();
+}
+
+function formatDateForEntry(iso: string) {
+  const [year, month, day] = iso.split("-");
+  return year && month && day ? `${day}-${month}-${year}` : "";
+}
+
+function parseDateEntry(value: string) {
+  const match = value.trim().match(/^(\d{2})[-/.](\d{2})[-/.](\d{4})$/);
+  if (!match) return "";
+  const [, day, month, year] = match;
+  const candidate = new Date(Number(year), Number(month) - 1, Number(day));
+  if (candidate.getFullYear() !== Number(year) || candidate.getMonth() !== Number(month) - 1 || candidate.getDate() !== Number(day)) return "";
+  return `${year}-${month}-${day}`;
+}
+
+function calendarDays(month: Date) {
+  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const start = new Date(first);
+  start.setDate(1 - first.getDay());
+  return Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(start);
+    date.setDate(start.getDate() + index);
+    const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    return { date, iso, inMonth: date.getMonth() === month.getMonth() };
+  });
+}
+
+function isSlotPast(date: string, time: string, now = Date.now()) {
+  if (date !== todayIso()) return false;
+  const match = time.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!match) return false;
+  let hour = Number(match[1]) % 12;
+  if (match[3].toUpperCase() === "PM") hour += 12;
+  const slotDate = new Date();
+  slotDate.setHours(hour, Number(match[2]), 0, 0);
+  return slotDate.getTime() <= now;
+}
+
 export function RentalCategoryPage() {
   const { token, user } = useAuth();
   const navigate = useNavigate();
@@ -63,9 +104,21 @@ export function RentalCategoryPage() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [bookRow, setBookRow] = useState<PublicRentalListing | null>(null);
   const [bookDate, setBookDate] = useState(todayIso());
+  const [dateEntry, setDateEntry] = useState(formatDateForEntry(todayIso()));
   const [bookTime, setBookTime] = useState("");
   const [slots, setSlots] = useState<RentalSlot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
+  const [clock, setClock] = useState(Date.now());
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const today = new Date();
+    return new Date(today.getFullYear(), today.getMonth(), 1);
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!location || location === "Add location" || lat == null || lng == null) return;
@@ -148,6 +201,7 @@ export function RentalCategoryPage() {
     setError("");
     setNotice("");
     setBookDate(todayIso());
+    setDateEntry(formatDateForEntry(todayIso()));
     setBookTime("");
     setBookRow(row);
   };
@@ -158,8 +212,18 @@ export function RentalCategoryPage() {
       setError("Choose a date.");
       return;
     }
+    if (isDatePast(bookDate)) {
+      setBookTime("");
+      setError("Past dates cannot be booked. Choose today or a future date.");
+      return;
+    }
     if (!bookTime) {
       setError("Choose an available time slot.");
+      return;
+    }
+    if (isSlotPast(bookDate, bookTime)) {
+      setBookTime("");
+      setError("That time has already passed. Choose a later available time.");
       return;
     }
     setBusyId(bookRow.id);
@@ -289,20 +353,66 @@ export function RentalCategoryPage() {
               {bookRow.title} · {rateLabel(bookRow)}
             </p>
             <label className="rentals-book-sheet__field">
-              <span>Date</span>
-              <input type="date" min={todayIso()} value={bookDate} onChange={(event) => setBookDate(event.target.value)} />
+              <span>Date <small>Enter DD-MM-YYYY or choose from the calendar</small></span>
+              <div className="rentals-book-sheet__date-controls">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={dateEntry}
+                  placeholder="DD-MM-YYYY"
+                  aria-label="Booking date in day, month, year format"
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setDateEntry(value);
+                    setBookDate(parseDateEntry(value));
+                    setBookTime("");
+                    setError("");
+                  }}
+                  onBlur={() => {
+                    const parsed = parseDateEntry(dateEntry);
+                    if (parsed) setDateEntry(formatDateForEntry(parsed));
+                  }}
+                />
+                <button
+                  type="button"
+                  className="rentals-book-sheet__calendar-button"
+                  aria-label="Open date calendar"
+                  aria-expanded={calendarOpen}
+                  onClick={() => setCalendarOpen((open) => !open)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17"/></svg>
+                </button>
+                {calendarOpen ? (
+                  <div className="rentals-calendar" role="dialog" aria-label="Choose booking date">
+                    <div className="rentals-calendar__head">
+                      <button type="button" aria-label="Previous month" disabled={calendarMonth.getFullYear() === new Date().getFullYear() && calendarMonth.getMonth() === new Date().getMonth()} onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() - 1, 1))}>‹</button>
+                      <strong>{calendarMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</strong>
+                      <button type="button" aria-label="Next month" onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() + 1, 1))}>›</button>
+                    </div>
+                    <div className="rentals-calendar__grid" role="grid">
+                      {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day) => <span key={day} className="rentals-calendar__weekday">{day}</span>)}
+                      {calendarDays(calendarMonth).map(({ date, iso, inMonth }) => {
+                        const disabled = iso < todayIso();
+                        return <button key={iso} type="button" role="gridcell" aria-selected={bookDate === iso} className={`${inMonth ? "" : "is-outside"}${bookDate === iso ? " is-selected" : ""}`} disabled={disabled} onClick={() => { setBookDate(iso); setDateEntry(formatDateForEntry(iso)); setBookTime(""); setError(""); setCalendarOpen(false); }}>{date.getDate()}</button>;
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             </label>
             <div className="rentals-book-sheet__slots">
               <span>Available times</span>
               {slotsLoading ? <p className="rentals-note">Loading slots…</p> : null}
-              {!slotsLoading && slots.length === 0 ? <p className="rentals-note">No slots for this date.</p> : null}
+              {isDatePast(bookDate) ? <p className="rentals-note">This date has passed. Select today or a future date to see bookable times.</p> : null}
+              {!bookDate && dateEntry ? <p className="rentals-note">Enter a valid date as DD-MM-YYYY to view available times.</p> : null}
+              {!slotsLoading && bookDate && slots.length === 0 ? <p className="rentals-note">No slots for this date.</p> : null}
               <div className="rentals-book-sheet__slot-grid">
                 {slots.map((slot) => (
                   <button
                     key={slot.time}
                     type="button"
-                    className={bookTime === slot.time ? "is-selected" : ""}
-                    disabled={!slot.available}
+                    className={`${bookTime === slot.time ? "is-selected" : ""}${isSlotPast(bookDate, slot.time, clock) ? " is-past" : ""}`}
+                    disabled={!bookDate || !slot.available || isDatePast(bookDate) || isSlotPast(bookDate, slot.time, clock)}
                     onClick={() => setBookTime(slot.time)}
                   >
                     {slot.time}

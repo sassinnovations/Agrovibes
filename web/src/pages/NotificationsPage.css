@@ -35,6 +35,7 @@
 .notifications-page .notification-list__pay:hover { filter: brightness(1.06); }
 .notifications-page .notification-list__accept:disabled, .notifications-page .notification-list__decline:disabled { opacity: .6; cursor: wait; }
 .notifications-page .notification-list__error { color: #ffb3a8 !important; font-size: 12px !important; }
+.notifications-page .notification-list__done { color: #c4d1c6 !important; font-size: 12px !important; }
 .notifications-page .notification-list__empty { padding: 48px 20px; border: 1px dashed rgba(255,255,255,.13); border-radius: 16px; color: #aab5ac; }
 .notifications-page .notification-list__row { gap: 11px; padding: 11px 13px; border-radius: 13px; }
 .notifications-page .notification-list__actions { margin-top: 3px; gap: 6px; }

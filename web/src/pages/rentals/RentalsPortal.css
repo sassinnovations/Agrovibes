@@ -530,6 +530,25 @@
   font: inherit;
 }
 
+.rentals-book-sheet__field > span small { display: block; margin-top: 3px; color: #849087; font-size: 11px; font-weight: 500; }
+.rentals-book-sheet__date-controls { position: relative; display: block; }
+.rentals-book-sheet__date-controls > input[type="text"] { width: 100%; min-width: 0; min-height: 46px; padding-right: 52px; }
+.rentals-book-sheet__calendar-button { position: absolute; top: 50%; right: 8px; display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 1px solid rgba(201,255,53,.17); border-radius: 9px; background: rgba(201,255,53,.07); color: #c9ff35; cursor: pointer; transform: translateY(-50%); }
+.rentals-book-sheet__calendar-button:hover { background: rgba(201,255,53,.14); }
+.rentals-book-sheet__calendar-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.rentals-calendar { position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; width: min(100%, 330px); padding: 13px; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; background: #242925; box-shadow: 0 16px 38px rgba(0,0,0,.48); color: #f3f6f3; }
+.rentals-calendar__head { display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; gap: 8px; margin-bottom: 10px; text-align: center; }
+.rentals-calendar__head strong { font-size: 14px; }
+.rentals-calendar__head button { width: 32px; height: 32px; border: 1px solid rgba(255,255,255,.1); border-radius: 9px; background: #303631; color: #d7ff74; font-size: 22px; line-height: 1; cursor: pointer; }
+.rentals-calendar__head button:disabled { opacity: .35; cursor: not-allowed; }
+.rentals-calendar__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.rentals-calendar__weekday { display: grid; height: 28px; place-items: center; color: #96a197; font-size: 11px; font-weight: 750; }
+.rentals-calendar__grid button { display: grid; min-width: 0; aspect-ratio: 1; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 9px; background: transparent; color: #e5ebe5; font: inherit; font-size: 12px; cursor: pointer; }
+.rentals-calendar__grid button:hover:not(:disabled) { border-color: rgba(201,255,53,.3); background: rgba(201,255,53,.1); }
+.rentals-calendar__grid button.is-outside { color: #879187; }
+.rentals-calendar__grid button.is-selected { background: #c9ff35; color: #17200e; font-weight: 850; }
+.rentals-calendar__grid button:disabled { color: #626a63; cursor: not-allowed; opacity: .5; }
+
 .rentals-book-sheet__slots {
   display: grid;
   gap: 8px;
@@ -650,6 +669,80 @@
   margin: 0;
   text-align: center;
   font-size: 20px;
+}
+
+.cart-page__round-spacer {
+  width: 36px;
+  height: 36px;
+}
+
+.cart-page__booking-summary {
+  margin-bottom: 16px;
+  padding: 18px;
+  border: 1px solid #e4e7eb;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #f7faf7, #fff 68%);
+}
+
+.cart-page__booking-summary-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cart-page__booking-summary-head > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cart-page__booking-summary-head strong {
+  font-size: 17px;
+}
+
+.cart-page__booking-summary-head small,
+.cart-page__booking-details small {
+  color: #687384;
+  font-size: 12px;
+}
+
+.cart-page__booking-summary-head > b {
+  color: #16834b;
+  font-size: 17px;
+}
+
+.cart-page__booking-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 12px;
+  background: #e8f7d9;
+  color: #398a27;
+  font-weight: 900;
+}
+
+.cart-page__booking-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e5e9e5;
+}
+
+.cart-page__booking-details span {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cart-page__booking-details strong {
+  overflow-wrap: anywhere;
+  font-size: 13px;
 }
 
 .cart-page__round {
