@@ -12592,10 +12592,14 @@ router.get("/v1/admin/listings", authRequired, requireRole("admin"), async (req,
   }
 });
 
-function notifyRentalUser(userId, title, body, type) {
+function notifyRentalUser(userId, title, body, type, metadata = null) {
   const id = Number(userId);
   if (!Number.isFinite(id) || id <= 0) return;
-  const note = `${String(title || "Cropvibe")}. ${String(body || "")}`.trim();
+  const readableNote = `${String(title || "Cropvibe")}. ${String(body || "")}`.trim();
+  const bookingId = Number(metadata?.bookingId);
+  const note = Number.isFinite(bookingId) && bookingId > 0
+    ? JSON.stringify({ kind: "rental_booking", bookingId, message: readableNote })
+    : readableNote;
   const kind = String(type || "rental_update");
   void (async () => {
     try {
@@ -12677,7 +12681,8 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
             created.providerUserId,
             "New booking request",
             `${created.listingTitle} requested for ${bookingDate} at ${bookingTime}. Approve or reject in provider bookings.`,
-            "rental_booking_created"
+            "rental_booking_created",
+            { bookingId: created.booking?.id }
           );
         }
         return;
@@ -12719,7 +12724,7 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
       "rental_booking_requested"
     );
     if (providerUserId > 0) {
-      notifyRentalUser(providerUserId, "New booking", `${title} was booked for ${bookingDate}.`, "rental_booking_created");
+      notifyRentalUser(providerUserId, "New booking", `${title} was booked for ${bookingDate}.`, "rental_booking_created", { bookingId: inserted.rows[0]?.id });
     }
   } catch (error) {
     res.status(500).json({ message: "Failed to save booking", error: error?.message || String(error) });
@@ -12892,14 +12897,16 @@ router.patch("/v1/provider/bookings/:id", authRequired, async (req, res) => {
         decided.customerId,
         "Booking declined",
         `${decided.title} was declined by the provider.`,
-        "rental_booking_rejected"
+        "rental_booking_rejected",
+        { bookingId }
       );
     } else {
       notifyRentalUser(
         decided.customerId,
         "Payment required",
         `${decided.title} was approved. Complete payment within 30 minutes to confirm.`,
-        "rental_booking_payment_due"
+        "rental_booking_payment_due",
+        { bookingId }
       );
     }
   } catch (error) {

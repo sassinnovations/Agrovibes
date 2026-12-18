@@ -650,12 +650,12 @@ export function ProviderNewListingPage() {
           </p>
           <h1>{step === 4 ? "Review & Publish" : "New Listing"}</h1>
           <p>
-            Step {Math.min(step, 3)} of 3
+            Step {step} of 4
             {selectedAssetMeta && step > 1 ? ` | ${selectedAssetMeta.title}` : ""}
           </p>
         </div>
-        <div className="provider-listing__steps" aria-hidden>
-          {[1, 2, 3].map((item) => (
+        <div className="provider-listing__steps" aria-label={`Step ${step} of 4`}>
+          {[1, 2, 3, 4].map((item) => (
             <span key={item} className={step >= item ? "is-on" : undefined} />
           ))}
         </div>
