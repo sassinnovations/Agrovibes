@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
-import { decideProviderBooking } from "../api/providerKyc";
+import { decideProviderBooking, fetchProviderBookings } from "../api/providerKyc";
 import type { SocialPostActivityNotification } from "../api/social";
 import { useNotificationPanel } from "../context/NotificationPanelContext";
 import { NotificationList } from "../components/notifications/NotificationList";
@@ -8,6 +8,7 @@ import "./NotificationsPage.css";
 
 export function NotificationsPage() {
   const { token } = useAuth();
+  const [bookingStatuses, setBookingStatuses] = useState<Record<number, string>>({});
   const {
     items,
     followBackIds,
@@ -21,6 +22,20 @@ export function NotificationsPage() {
   useEffect(() => {
     void loadNotifications();
   }, [loadNotifications]);
+
+  useEffect(() => {
+    if (!token || !items.some((item) => item.kind === "live" && (item.entry as SocialPostActivityNotification).type === "rental_booking_created")) return;
+    let active = true;
+    const refreshStatuses = () => fetchProviderBookings(token)
+      .then(({ bookings }) => {
+        if (!active) return;
+        setBookingStatuses(Object.fromEntries((bookings || []).map((booking) => [Number(booking.id), String(booking.status || "").toLowerCase()])));
+      })
+      .catch(() => undefined);
+    void refreshStatuses();
+    const timer = window.setInterval(() => void refreshStatuses(), 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [items, token]);
 
   const decideRentalBooking = async (_entry: SocialPostActivityNotification, bookingId: number, status: "approved" | "rejected") => {
     if (!token) throw new Error("Please sign in again to manage this booking.");
@@ -46,6 +61,7 @@ export function NotificationsPage() {
         onDismiss={dismiss}
         activityLabel={activityLabel}
         onBookingDecision={decideRentalBooking}
+        bookingStatuses={bookingStatuses}
       />
     </div>
   );

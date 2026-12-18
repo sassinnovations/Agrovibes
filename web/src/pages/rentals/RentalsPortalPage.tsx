@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import {
   bookingStatusLabel,
   fetchMyRentalBookings,
-  startBookingPayment,
   type CustomerRentalBooking
 } from "../../api/rentals";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
@@ -63,10 +62,6 @@ function ShortcutIcon({ name }: { name: (typeof SHORTCUTS)[number]["icon"] }) {
   );
 }
 
-function isEmail(value: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
-}
-
 function minutesLeft(iso?: string | null, now = Date.now()) {
   if (!iso) return null;
   const ms = new Date(iso).getTime() - now;
@@ -77,6 +72,7 @@ function minutesLeft(iso?: string | null, now = Date.now()) {
 export function RentalsPortalPage() {
   const { token, user } = useAuth();
   const journey = useProviderJourney(token);
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const savedPlace = readRentalPlace();
   const [location, setLocation] = useState(savedPlace?.label || user?.locationLabel?.trim() || "Add location");
@@ -86,16 +82,8 @@ export function RentalsPortalPage() {
   const [query, setQuery] = useState("");
   const [bookings, setBookings] = useState<CustomerRentalBooking[]>([]);
   const [clock, setClock] = useState(Date.now());
-  const [payBusyId, setPayBusyId] = useState<number | null>(null);
   const [payError, setPayError] = useState("");
   const [payNotice, setPayNotice] = useState("");
-  const profileEmail = isEmail(user?.email || "") ? String(user?.email).trim() : "";
-  const [payEmail, setPayEmail] = useState(profileEmail);
-  const triggeredPayRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (profileEmail && !payEmail) setPayEmail(profileEmail);
-  }, [payEmail, profileEmail]);
 
   useEffect(() => {
     if (location !== "Add location") return;
@@ -166,47 +154,6 @@ export function RentalsPortalPage() {
     const search = params.toString();
     return `/rentals/${categoryId}${search ? `?${search}` : ""}`;
   };
-
-  const payBooking = async (booking: CustomerRentalBooking) => {
-    if (!token) return;
-    const email = payEmail.trim();
-    if (!isEmail(email)) {
-      setPayError("Enter a valid email for PayU, such as name@gmail.com.");
-      return;
-    }
-    setPayBusyId(booking.id);
-    setPayError("");
-    setPayNotice("");
-    try {
-      const started = await startBookingPayment(token, booking.id, {
-        method: "upi",
-        returnUrl: `${window.location.origin}/rentals`,
-        email,
-        firstname: user?.fullName?.trim() || "Customer",
-        phone: user?.phone || ""
-      });
-      window.location.assign(started.startUrl);
-    } catch (err) {
-      setPayError(err instanceof Error ? err.message : "Could not start payment.");
-      setPayBusyId(null);
-    }
-  };
-
-  useEffect(() => {
-    const bookingId = Number(params.get("payBooking"));
-    if (!Number.isFinite(bookingId) || bookingId <= 0 || triggeredPayRef.current === bookingId) return;
-    const booking = bookings.find((row) => row.id === bookingId);
-    if (!booking || String(booking.status || "").toLowerCase() !== "payment_pending") return;
-    if (!isEmail(payEmail.trim())) {
-      setPayError("Add a valid email below to continue to secure payment.");
-      document.getElementById("rentals-payment-email")?.scrollIntoView({ behavior: "smooth", block: "center" });
-      return;
-    }
-    triggeredPayRef.current = bookingId;
-    void payBooking(booking);
-    // A notification link should start checkout once the matching booking and email are ready.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings, params, payEmail]);
 
   const hasPaymentDue = bookings.some((row) =>
     String(row.status || "").toLowerCase() === "payment_pending" && minutesLeft(row.paymentDueAt, clock) !== 0
@@ -353,21 +300,6 @@ export function RentalsPortalPage() {
         </div>
       {payError ? <p className="rentals-error">{payError}</p> : null}
       {payNotice ? <p className="rentals-note">{payNotice}</p> : null}
-      {hasPaymentDue ? (
-        <label className="rentals-book-sheet__field">
-          <span>Email for PayU</span>
-          <input
-            type="email"
-            value={payEmail}
-            onChange={(event) => setPayEmail(event.target.value)}
-            placeholder="name@gmail.com"
-            autoComplete="email"
-          />
-          {!isEmail(payEmail) ? (
-            <span className="rentals-note">PayU needs an email. Your profile may have a phone number there instead.</span>
-          ) : null}
-        </label>
-      ) : null}
       {bookings.length === 0 ? (
         <p className="rentals-note">Use Book Now on a listing to request a slot. Approved bookings show a 30-minute Pay button here.</p>
       ) : (
@@ -396,8 +328,8 @@ export function RentalsPortalPage() {
                 {status === "payment_pending" && !paymentExpired ? (
                   <div className="rentals-booking-card__payment">
                     <span>{left != null ? `Pay within ${left} min` : "Payment is due"}</span>
-                    <button type="button" disabled={payBusyId === booking.id} onClick={() => void payBooking(booking)}>
-                      {payBusyId === booking.id ? "Opening PayU…" : "Pay now"}
+                    <button type="button" onClick={() => navigate(`/rentals/cart?bookingId=${booking.id}`)}>
+                      Pay now
                     </button>
                   </div>
                 ) : null}

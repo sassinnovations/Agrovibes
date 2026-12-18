@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SocialNotificationItem, SocialPostActivityNotification } from "../../api/social";
 import { UserAvatar } from "../messages/UserAvatar";
 import "./NotificationList.css";
@@ -19,6 +19,7 @@ type Props = {
   onDismiss: (entry: SocialNotificationItem | SocialPostActivityNotification) => void;
   activityLabel: (entry: SocialPostActivityNotification) => string;
   onBookingDecision: (entry: SocialPostActivityNotification, bookingId: number, status: "approved" | "rejected") => Promise<void>;
+  bookingStatuses: Record<number, string>;
 };
 
 function rentalBookingId(entry: SocialPostActivityNotification) {
@@ -29,6 +30,15 @@ function rentalBookingId(entry: SocialPostActivityNotification) {
     const id = Number(parsed.bookingId);
     return parsed.kind === "rental_booking" && Number.isFinite(id) && id > 0 ? id : null;
   } catch { return null; }
+}
+
+const DECIDED_BOOKINGS_KEY = "cropvibe.web.decidedRentalBookings";
+
+function readDecidedBookingIds(): number[] {
+  try {
+    const ids = JSON.parse(localStorage.getItem(DECIDED_BOOKINGS_KEY) || "[]") as unknown;
+    return Array.isArray(ids) ? ids.map(Number).filter((id) => Number.isFinite(id) && id > 0) : [];
+  } catch { return []; }
 }
 
 function relativeTimeLabel(iso: string) {
@@ -83,10 +93,24 @@ export function NotificationList({
   onFollowBack,
   onDismiss,
   activityLabel,
-  onBookingDecision
+  onBookingDecision,
+  bookingStatuses
 }: Props) {
   const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
-  const [bookingActionError, setBookingActionError] = useState("");
+  const [bookingActionState, setBookingActionState] = useState<Record<string, { done?: boolean; error?: string }>>({});
+  const [decidedBookingIds, setDecidedBookingIds] = useState<number[]>(readDecidedBookingIds);
+
+  useEffect(() => {
+    const decided = Object.entries(bookingStatuses)
+      .filter(([, status]) => !["held", "pending"].includes(status))
+      .map(([id]) => Number(id));
+    if (!decided.length) return;
+    setDecidedBookingIds((current) => {
+      const next = Array.from(new Set([...current, ...decided]));
+      try { localStorage.setItem(DECIDED_BOOKINGS_KEY, JSON.stringify(next)); } catch { /* ignore storage limits */ }
+      return next;
+    });
+  }, [bookingStatuses]);
   if (items.length === 0) {
     return <p className="notification-list__empty">No notifications yet.</p>;
   }
@@ -194,16 +218,41 @@ export function NotificationList({
         const dest = bookingRequest
           ? `/provider/rental?tab=bookings${bookingId ? `&bookingId=${bookingId}` : ""}`
           : paymentDue
-            ? `/rentals${bookingId ? `?payBooking=${bookingId}` : "#bookings"}#bookings`
+            ? "/rentals#recent-rentals-bookings"
             : postPath(act);
+        const paymentCheckout = bookingId ? `/rentals/cart?bookingId=${bookingId}` : "/rentals#recent-rentals-bookings";
         const decideBooking = async (status: "approved" | "rejected") => {
           if (!bookingId) return;
           setBusyBookingId(bookingId);
-          setBookingActionError("");
-          try { await onBookingDecision(act, bookingId, status); }
-          catch (error) { setBookingActionError(error instanceof Error ? error.message : "Could not update the booking."); }
+          setBookingActionState((current) => ({ ...current, [item.key]: {} }));
+          try {
+            await onBookingDecision(act, bookingId, status);
+            setDecidedBookingIds((current) => {
+              const next = Array.from(new Set([...current, bookingId]));
+              try { localStorage.setItem(DECIDED_BOOKINGS_KEY, JSON.stringify(next)); } catch { /* ignore storage limits */ }
+              return next;
+            });
+            setBookingActionState((current) => ({ ...current, [item.key]: { done: true } }));
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "Could not update the booking.";
+            const alreadyDecided = /no longer waiting|already (approved|rejected|decided|updated)|not pending/i.test(message);
+            if (alreadyDecided) {
+              setDecidedBookingIds((current) => {
+                const next = Array.from(new Set([...current, bookingId]));
+                try { localStorage.setItem(DECIDED_BOOKINGS_KEY, JSON.stringify(next)); } catch { /* ignore storage limits */ }
+                return next;
+              });
+            }
+            setBookingActionState((current) => ({
+              ...current,
+              [item.key]: alreadyDecided ? { done: true } : { error: message }
+            }));
+          }
           finally { setBusyBookingId(null); }
         };
+        const bookingState = bookingActionState[item.key];
+        const currentBookingStatus = bookingId ? bookingStatuses[bookingId] : undefined;
+        const alreadyDecided = decidedBookingIds.includes(bookingId || -1) || (currentBookingStatus ? !["held", "pending"].includes(currentBookingStatus) : false);
         return (
           <div key={item.key} className={`notification-list__row notification-list__row--${bookingRequest ? "booking" : paymentDue ? "payment" : "activity"}`}>
             {toProfile ? (
@@ -222,17 +271,18 @@ export function NotificationList({
                 <p>{activityLabel(act)}</p>
               )}
               <time>{relativeTimeLabel(item.createdAt)}</time>
-              {bookingActionError ? <p className="notification-list__error" role="alert">{bookingActionError}</p> : null}
+              {bookingState?.error ? <p className="notification-list__error" role="alert">{bookingState.error}</p> : null}
+              {bookingState?.done || alreadyDecided ? <p className="notification-list__done">This booking has already been updated. Review it in bookings.</p> : null}
               {bookingRequest ? (
                 <div className="notification-list__actions">
                   <Link className="notification-list__open" to={dest || "/provider/rental?tab=bookings"}>Open bookings</Link>
-                  {bookingId ? <>
+                  {bookingId && !bookingState?.done && !alreadyDecided ? <>
                     <button type="button" className="notification-list__accept" disabled={busyBookingId === bookingId} onClick={() => void decideBooking("approved")}>{busyBookingId === bookingId ? "Updating…" : "Approve"}</button>
                     <button type="button" className="notification-list__decline" disabled={busyBookingId === bookingId} onClick={() => void decideBooking("rejected")}>Reject</button>
                   </> : null}
                 </div>
               ) : null}
-              {paymentDue ? <div className="notification-list__actions"><Link className="notification-list__pay" to={dest || "/rentals#bookings"}>Pay now <span aria-hidden="true">→</span></Link></div> : null}
+              {paymentDue ? <div className="notification-list__actions"><Link className="notification-list__pay" to={paymentCheckout}>Pay now <span aria-hidden="true">→</span></Link></div> : null}
             </div>
             {!bookingRequest && !paymentDue && thumb && dest ? (
               <Link to={dest} className="notification-list__thumb">

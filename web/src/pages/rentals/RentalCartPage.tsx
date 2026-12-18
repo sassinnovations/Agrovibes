@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { fetchPayUStatus, startPayUCheckout } from "../../api/payments";
-import { bookPublicRental } from "../../api/rentals";
+import { bookPublicRental, fetchMyRentalBookings, startBookingPayment, type CustomerRentalBooking } from "../../api/rentals";
 import { useAuth } from "../../auth/AuthContext";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
 import {
@@ -35,6 +35,10 @@ function isEmail(value: string) {
 export function RentalCartPage() {
   const { token, user } = useAuth();
   const [params] = useSearchParams();
+  const bookingId = Number(params.get("bookingId"));
+  const isBookingPayment = Number.isFinite(bookingId) && bookingId > 0;
+  const [bookingPayment, setBookingPayment] = useState<CustomerRentalBooking | null>(null);
+  const [bookingLoading, setBookingLoading] = useState(false);
   const [lines, setLines] = useState<WebRentalCartLine[]>(() => readWebRentalCart());
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
@@ -58,6 +62,25 @@ export function RentalCartPage() {
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0), [lines]);
+  const bookingAmount = Number(bookingPayment?.amount);
+  const total = isBookingPayment ? (Number.isFinite(bookingAmount) ? bookingAmount : 0) : subtotal;
+
+  useEffect(() => {
+    if (!isBookingPayment || !token) return;
+    let active = true;
+    setBookingLoading(true);
+    void fetchMyRentalBookings(token)
+      .then(({ bookings }) => {
+        if (active) setBookingPayment(bookings.find((booking) => booking.id === bookingId) || null);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load this booking.");
+      })
+      .finally(() => {
+        if (active) setBookingLoading(false);
+      });
+    return () => { active = false; };
+  }, [bookingId, isBookingPayment, token]);
 
   useEffect(() => {
     if (profileEmail && !payEmail) setPayEmail(profileEmail);
@@ -120,6 +143,42 @@ export function RentalCartPage() {
       setError("Sign in again to create this booking.");
       return;
     }
+    if (isBookingPayment) {
+      if (!bookingPayment) {
+        setError("This booking could not be found. Return to Rentals and open it again.");
+        return;
+      }
+      if (!paymentMethod) {
+        setError("Choose a payment method.");
+        return;
+      }
+      if (total < 1) {
+        setError("The booking amount is not available for payment.");
+        return;
+      }
+      const email = payEmail.trim();
+      if (!isEmail(email)) {
+        setError("Enter a valid email for PayU, such as name@gmail.com.");
+        return;
+      }
+      setBusy(true);
+      setError("");
+      try {
+        const started = await startBookingPayment(token, bookingPayment.id, {
+          method: paymentMethod,
+          returnUrl: `${window.location.origin}/rentals`,
+          email,
+          firstname: user?.fullName?.trim() || "Customer",
+          phone: user?.phone || ""
+        });
+        window.location.assign(started.startUrl);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not start payment.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (!lines.length || busy) return;
     if (!date) {
       setError("Select a date.");
@@ -178,18 +237,20 @@ export function RentalCartPage() {
             <path d="M15 18 9 12l6-6" />
           </svg>
         </Link>
-        <h1>My Cart</h1>
-        <button type="button" className="cart-page__round" onClick={clear} aria-label="Clear cart">
+        <h1>{isBookingPayment ? "Complete payment" : "My Cart"}</h1>
+        {!isBookingPayment ? <button type="button" className="cart-page__round" onClick={clear} aria-label="Clear cart">
           <svg viewBox="0 0 24 24" aria-hidden>
             <path d="M4 7h16M9 7V5h6v2M8 7l1 13h6l1-13" />
           </svg>
-        </button>
+        </button> : <span className="cart-page__round-spacer" aria-hidden />}
       </header>
 
       {done ? <p className="cart-page__done">{done}</p> : null}
-      {lines.length === 0 && !done ? <p className="cart-page__empty">Your cart is empty.</p> : null}
+      {isBookingPayment && bookingLoading ? <p className="cart-page__empty">Loading booking details…</p> : null}
+      {isBookingPayment && !bookingLoading && !bookingPayment && !done ? <p className="cart-page__empty">Booking not found. Return to Rentals and try again.</p> : null}
+      {!isBookingPayment && lines.length === 0 && !done ? <p className="cart-page__empty">Your cart is empty.</p> : null}
 
-      {lines.map((line) => (
+      {!isBookingPayment ? lines.map((line) => (
         <article key={line.listingId} className="cart-page__item">
           <div>
             <strong>{line.title}</strong>
@@ -222,9 +283,55 @@ export function RentalCartPage() {
             Remove
           </button>
         </article>
-      ))}
+      )) : bookingPayment ? (
+        <article className="cart-page__booking-summary">
+          <div className="cart-page__booking-summary-head">
+            <span className="cart-page__booking-icon" aria-hidden>✓</span>
+            <div><strong>{bookingPayment.title}</strong><small>Approved booking · Payment needed to confirm</small></div>
+            <b>{rupee(total)}</b>
+          </div>
+          <div className="cart-page__booking-details">
+            <span><small>Date &amp; time</small><strong>{bookingPayment.date || "Date not set"}{bookingPayment.time ? ` · ${bookingPayment.time}` : ""}</strong></span>
+            <span><small>Service location</small><strong>{bookingPayment.location || "Location not set"}</strong></span>
+          </div>
+        </article>
+      ) : null}
 
-      {lines.length > 0 ? (
+      {isBookingPayment && bookingPayment ? (
+        <>
+          <h2>Bill summary</h2>
+          <div className="cart-page__receipt">
+            <p><span>{bookingPayment.title}</span><b>{rupee(total)}</b></p>
+            <p><span>Tax</span><b>{rupee(0)}</b></p>
+            <p className="is-total"><span>Total Amount</span><b>{rupee(total)}</b></p>
+          </div>
+          <label className="cart-page__email">
+            Email for PayU
+            <input type="email" value={payEmail} onChange={(event) => setPayEmail(event.target.value)} placeholder="name@gmail.com" autoComplete="email" />
+          </label>
+          {!isEmail(payEmail) ? <p className="cart-page__email-hint">PayU needs an email. Your profile may have a mobile number there instead.</p> : null}
+          <section className="cart-pay" aria-label="Choose payment method">
+            <h2>Choose Payment Method</h2>
+            <p>Select your preferred payment option</p>
+            {PAYMENT_METHODS.map((method) => {
+              const selected = paymentMethod === method.id;
+              return (
+                <button key={method.id} type="button" className={selected ? "cart-pay__option is-selected" : "cart-pay__option"} onClick={() => setPaymentMethod(method.id)} aria-pressed={selected}>
+                  <span className="cart-pay__marks" aria-hidden>{method.marks.map((mark) => <span key={mark}>{mark}</span>)}</span>
+                  <span className="cart-pay__copy"><strong>{method.title}</strong><small>{method.subtitle}</small></span>
+                  {method.popular ? <em>Popular</em> : <span className="cart-pay__radio" />}
+                </button>
+              );
+            })}
+          </section>
+          <p className="cart-page__disclaimer"><strong>*Disclaimer</strong> Your booking date, time and location are already set and cannot be changed during payment.</p>
+          {error ? <p className="rentals-error">{error}</p> : null}
+          <footer className="cart-page__footer">
+            <p><span>Amount due</span><b>{rupee(total)}</b></p>
+            <button type="button" onClick={() => void createBooking()} disabled={busy}>{busy ? "Opening PayU…" : "Pay and confirm booking"}</button>
+          </footer>
+        </>
+      ) : lines.length > 0 ? (
         <>
           <div className="cart-page__split">
             <label>
