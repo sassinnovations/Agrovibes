@@ -67,9 +67,9 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: "row",
     alignItems: "stretch",
-    backgroundColor: APP_BLACK,
+    backgroundColor: "#161916",
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: "rgba(255,255,255,0.08)",
+    borderTopColor: "rgba(255,255,255,0.1)",
     paddingTop: 6
   },
   item: {

@@ -45,6 +45,7 @@ export function PostCard({ post, reelPosts = [] }: Props) {
   const [busy, setBusy] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [inView, setInView] = useState(false);
+  const [videoAspectRatio, setVideoAspectRatio] = useState<string | null>(null);
   const [muted, setMuted] = useState(true);
   const [reelViewerOpen, setReelViewerOpen] = useState(false);
   const [openCommentsInViewer, setOpenCommentsInViewer] = useState(false);
@@ -254,6 +255,7 @@ export function PostCard({ post, reelPosts = [] }: Props) {
       <div
         ref={mediaRef}
         className={`post-card__media${reel ? " post-card__media--reel" : ""}`}
+        style={reel ? { aspectRatio: videoAspectRatio || "9 / 16" } : undefined}
         onClick={
           reel
             ? () => {
@@ -287,6 +289,12 @@ export function PostCard({ post, reelPosts = [] }: Props) {
               loop
               muted={muted}
               className="post-card__video"
+              onLoadedMetadata={(event) => {
+                const { videoWidth, videoHeight } = event.currentTarget;
+                if (reel && videoWidth > 0 && videoHeight > 0) {
+                  setVideoAspectRatio(`${videoWidth} / ${videoHeight}`);
+                }
+              }}
             />
           ) : images.length ? (
             <PostMediaCarousel urls={images} />

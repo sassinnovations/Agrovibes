@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -91,14 +92,14 @@ import { isReelPost, reelGridStillUri, reelGridTileBackground, REEL_GRID_TILE_A,
 import { hydrateReelPreviews } from "../utils/reelPreviewThumb";
 import { isLivePost, livePostHasReplayMedia } from "./live/livePostUtils";
 
-const PAGE_BG = "#262626";
-const SURFACE = "#303132";
-const SURFACE_ALT = "#383838";
+const PAGE_BG = "#121412";
+const SURFACE = "#1B1F1B";
+const SURFACE_ALT = "rgba(255,255,255,0.08)";
 const TEXT = "#ffffff";
 const LIME = APP_LIME;
-const PROFILE_HEADER_HEIGHT = 61;
+const PROFILE_HEADER_HEIGHT = 58;
 const PROFILE_HEADER_MAX_WIDTH = 430;
-const PROFILE_TAB_ICON = 32;
+const PROFILE_TAB_ICON = 22;
 
 const PROFILE_ASSETS = {
   menu: require("../../assets/menu-icon.svg")
@@ -1595,18 +1596,37 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
       <DeactivatedChromeWrap active={showDeactivatedGallery}>
       <>
         <View style={styles.profileCard}>
-          {displayCoverUrl ? (
-            <Image source={{ uri: displayCoverUrl }} style={styles.coverImage} resizeMode="cover" />
-          ) : null}
-          <View style={styles.headerMidRow}>
-            <View style={[styles.avatarPresenceWrap, displayCoverUrl ? styles.avatarOnCover : null]}>
+          <View style={styles.heroBannerWrap}>
+            {displayCoverUrl ? (
+              <Image source={{ uri: displayCoverUrl }} style={styles.coverImage} resizeMode="cover" />
+            ) : (
+              <LinearGradient
+                colors={["#122B1A", "#1C4528", "#132219"]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.coverGradient}
+              >
+                <View style={styles.coverPatternChip}>
+                  <Ionicons name="leaf" size={12} color={LIME} />
+                  <Text style={styles.coverPatternText}>CROPVIBE</Text>
+                </View>
+              </LinearGradient>
+            )}
+            <LinearGradient
+              colors={["transparent", "rgba(18, 20, 18, 0.72)"]}
+              style={styles.coverShade}
+            />
+          </View>
+
+          <View style={styles.avatarBar}>
+            <View style={[styles.avatarPresenceWrap, styles.avatarOnCover]}>
               <StoryRingAvatar
                 uri={profileSubject?.avatarUrl}
                 name={profileSubject?.fullName || profileSubject?.username || "U"}
                 userId={isPublicProfileView ? publicUserId : user?.id}
                 userName={profileSubject?.fullName || profileSubject?.username || publicUserName || ""}
-                size={88}
-                borderRadius={44}
+                size={90}
+                borderRadius={45}
                 style={styles.avatar}
                 onPressFallback={() => {
                   if (displayAvatarUrl) setAvatarPreviewOpen(true);
@@ -1617,44 +1637,74 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
                 <PresenceDot userId={publicUserId} size={18} style={styles.avatarPresenceDot} />
               ) : null}
             </View>
-
-            <View style={styles.headerInfo}>
-              <View style={styles.statsRow}>
-                <View style={styles.statItem}>
-                  <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.posts ?? 0) : "—"}</Text>
-                  <Text style={styles.statLabel}>{t("posts")}</Text>
-                </View>
-                {isPublicProfileView ? (
-                  <>
-                    <Pressable style={styles.statItem} onPress={() => void openFollowList("followers")}>
-                      <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.followers ?? 0) : "—"}</Text>
-                      <Text style={styles.statLabel}>{t("followers")}</Text>
-                    </Pressable>
-                    <Pressable style={styles.statItem} onPress={() => void openFollowList("following")}>
-                      <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.following ?? 0) : "—"}</Text>
-                      <Text style={styles.statLabel}>{t("profileFollowing")}</Text>
-                    </Pressable>
-                  </>
-                ) : (
-                  <>
-                    <Pressable style={styles.statItem} onPress={() => setActiveListType("followers")}>
-                      <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.followers ?? 0) : "—"}</Text>
-                      <Text style={styles.statLabel}>{t("followers")}</Text>
-                    </Pressable>
-                    <Pressable style={styles.statItem} onPress={() => setActiveListType("following")}>
-                      <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.following ?? 0) : "—"}</Text>
-                      <Text style={styles.statLabel}>{t("profileFollowing")}</Text>
-                    </Pressable>
-                  </>
-                )}
+            {!isPublicProfileView && user?.locationLabel?.trim() ? (
+              <View style={styles.locationPill}>
+                <Ionicons name="location-sharp" size={12} color={LIME} />
+                <Text style={styles.locationPillText} numberOfLines={1}>
+                  {user.locationLabel.trim()}
+                </Text>
               </View>
-            </View>
+            ) : (
+              <View style={styles.roleBadgePill}>
+                <Ionicons name="shield-checkmark" size={12} color={LIME} />
+                <Text style={styles.roleBadgeText}>Verified Member</Text>
+              </View>
+            )}
           </View>
 
           <Text style={styles.profileDisplayName}>{profileSubject?.fullName}</Text>
           {profileHeaderHandle ? <Text style={styles.profileDisplayHandle}>{profileHeaderHandle}</Text> : null}
 
           {profileSubject?.bio?.trim() ? <Text style={styles.bio}>{profileSubject.bio.trim()}</Text> : null}
+
+          {!isPublicProfileView && user?.website?.trim() ? (
+            <Pressable
+              style={styles.websiteRow}
+              onPress={() => {
+                const raw = user.website?.trim() || "";
+                const href = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+                void Linking.openURL(href).catch(() => undefined);
+              }}
+            >
+              <Ionicons name="link-outline" size={14} color={LIME} />
+              <Text style={styles.websiteText} numberOfLines={1}>
+                {user.website.trim()}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <View style={styles.statsCard}>
+            <View style={styles.statItem}>
+              <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.posts ?? 0) : "—"}</Text>
+              <Text style={styles.statLabel}>{t("posts")}</Text>
+            </View>
+            <View style={styles.statDivider} />
+            {isPublicProfileView ? (
+              <>
+                <Pressable style={styles.statItem} onPress={() => void openFollowList("followers")}>
+                  <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.followers ?? 0) : "—"}</Text>
+                  <Text style={styles.statLabel}>{t("followers")}</Text>
+                </Pressable>
+                <View style={styles.statDivider} />
+                <Pressable style={styles.statItem} onPress={() => void openFollowList("following")}>
+                  <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.following ?? 0) : "—"}</Text>
+                  <Text style={styles.statLabel}>{t("profileFollowing")}</Text>
+                </Pressable>
+              </>
+            ) : (
+              <>
+                <Pressable style={styles.statItem} onPress={() => setActiveListType("followers")}>
+                  <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.followers ?? 0) : "—"}</Text>
+                  <Text style={styles.statLabel}>{t("followers")}</Text>
+                </Pressable>
+                <View style={styles.statDivider} />
+                <Pressable style={styles.statItem} onPress={() => setActiveListType("following")}>
+                  <Text style={styles.statValue}>{statsReady ? formatStatCount(profileModel?.following ?? 0) : "—"}</Text>
+                  <Text style={styles.statLabel}>{t("profileFollowing")}</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
 
           {isPublicProfileView && (mutualFollowLabel || mutualPeople.length > 0) ? (
             <View style={styles.mutualRow} collapsable={false}>
@@ -1740,6 +1790,11 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
                 onPress={() => void onPublicFollowPress()}
                 disabled={publicFollowDisabled}
               >
+                <Ionicons
+                  name={publicFollowIsPrimaryCta ? "person-add-outline" : "checkmark-circle-outline"}
+                  size={16}
+                  color={publicFollowIsPrimaryCta ? "#111111" : LIME}
+                />
                 <Text
                   style={[
                     styles.profileActionBtnText,
@@ -1750,16 +1805,19 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
                 </Text>
               </Pressable>
               <Pressable style={styles.profileActionBtn} onPress={openPublicMessage}>
+                <Ionicons name="chatbubble-ellipses-outline" size={16} color={LIME} />
                 <Text style={styles.profileActionBtnText}>{t("messageBtn")}</Text>
               </Pressable>
             </View>
           ) : (
             <View style={styles.profileActionsRow}>
               <Pressable style={styles.profileActionBtn} onPress={navigateToEditProfile}>
+                <Ionicons name="create-outline" size={16} color={LIME} />
                 <Text style={styles.profileActionBtnText}>{t("editProfile")}</Text>
               </Pressable>
-              <Pressable style={styles.profileActionBtn} onPress={handleShareProfile}>
-                <Text style={styles.profileActionBtnText}>Share Profile</Text>
+              <Pressable style={[styles.profileActionBtn, styles.profilePrimaryLimeBtn]} onPress={handleShareProfile}>
+                <Ionicons name="share-social-outline" size={16} color="#121412" />
+                <Text style={styles.profileFollowPrimaryBtnText}>Share Profile</Text>
               </Pressable>
             </View>
           )}
@@ -1779,13 +1837,16 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
               const icons = PROFILE_TAB_ICONS[tabKey];
               const active = activeGalleryTab === tabKey;
               return (
-                <Pressable key={tabKey} style={styles.iconTab} onPress={() => handleGalleryTabPress(tabKey)}>
+                <Pressable
+                  key={tabKey}
+                  style={[styles.iconTab, active ? styles.iconTabActive : null]}
+                  onPress={() => handleGalleryTabPress(tabKey)}
+                >
                   <Ionicons
                     name={active ? icons.active : icons.inactive}
                     size={PROFILE_TAB_ICON}
-                    color={active ? LIME : TEXT}
+                    color={active ? "#121412" : "#b4beb8"}
                   />
-                  {active ? <View style={styles.iconTabUnderline} /> : <View style={styles.iconTabSpacer} />}
                 </Pressable>
               );
             })}
@@ -1819,6 +1880,8 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
       profileSubject?.avatarUrl,
       profileSubject?.bio,
       profileSubject?.fullName,
+      user?.locationLabel,
+      user?.website,
       displayCoverUrl,
       profileHeaderHandle,
       publicFollowLabel,
@@ -1917,12 +1980,12 @@ export function ProfileScreen({ route: routeProp }: { route?: any }) {
               </Pressable>
             ) : (
               <Pressable
-                style={styles.topBarMenuBtn}
+                style={styles.topBarCircleBtn}
                 hitSlop={8}
                 accessibilityLabel="Menu"
                 onPress={() => navigation.navigate("SettingsMenu")}
               >
-                <SvgAssetIcon module={PROFILE_ASSETS.menu} size={34} color={TEXT} fallbackName="menu-outline" />
+                <Ionicons name="menu-outline" size={22} color={LIME} />
               </Pressable>
             )}
           </View>
@@ -2365,6 +2428,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
+    backgroundColor: "#161916",
     borderBottomWidth: 1,
     borderBottomColor: SURFACE_ALT
   },
@@ -2387,6 +2451,18 @@ const styles = StyleSheet.create({
     textAlign: "left"
   },
   topBarMenuBtn: {
+    flexShrink: 0,
+    marginLeft: "auto"
+  },
+  topBarCircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: SURFACE,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+    alignItems: "center",
+    justifyContent: "center",
     flexShrink: 0,
     marginLeft: "auto"
   },
@@ -2434,19 +2510,116 @@ const styles = StyleSheet.create({
     backgroundColor: PAGE_BG,
     paddingBottom: 4
   },
+  heroBannerWrap: {
+    width: "100%",
+    height: 124,
+    borderRadius: 18,
+    overflow: "hidden",
+    backgroundColor: "#162419",
+    position: "relative",
+    borderWidth: 1,
+    borderColor: "rgba(201,255,53,0.16)"
+  },
   coverImage: {
     width: "100%",
-    aspectRatio: 5 / 2,
-    borderRadius: 14,
-    backgroundColor: "#1f1f1f"
+    height: "100%",
+    backgroundColor: "#162419"
   },
-  /** Pulls the avatar up so its top half sits on the cover, ringed in the page colour (Edit Profile layout). */
+  coverGradient: {
+    width: "100%",
+    height: "100%",
+    padding: 14,
+    justifyContent: "flex-start",
+    alignItems: "flex-end"
+  },
+  coverPatternChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(18,20,18,0.68)",
+    borderWidth: 1,
+    borderColor: "rgba(201,255,53,0.28)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999
+  },
+  coverPatternText: {
+    color: LIME,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1
+  },
+  coverShade: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 52
+  },
+  avatarBar: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    paddingHorizontal: 10,
+    gap: 10
+  },
+  /** Pulls the avatar up so its top half sits on the cover, ringed in the page colour and lime accent. */
   avatarOnCover: {
-    marginTop: -48,
-    marginLeft: 10,
+    marginTop: -46,
+    marginLeft: 0,
     padding: 3,
-    borderRadius: 47,
-    backgroundColor: PAGE_BG
+    borderRadius: 48,
+    backgroundColor: PAGE_BG,
+    borderWidth: 3,
+    borderColor: LIME
+  },
+  locationPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    maxWidth: "56%",
+    backgroundColor: SURFACE,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    marginBottom: 4
+  },
+  locationPillText: {
+    color: TEXT,
+    fontSize: 12,
+    fontWeight: "600",
+    opacity: 0.88
+  },
+  roleBadgePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(201,255,53,0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(201,255,53,0.28)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    marginBottom: 4
+  },
+  roleBadgeText: {
+    color: LIME,
+    fontSize: 11,
+    fontWeight: "700"
+  },
+  websiteRow: {
+    marginTop: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    alignSelf: "flex-start"
+  },
+  websiteText: {
+    color: LIME,
+    fontSize: 13,
+    fontWeight: "700"
   },
   headerMidRow: { flexDirection: "row", alignItems: "center", gap: 16 },
   headerInfo: { flex: 1, minWidth: 0 },
@@ -2476,17 +2649,38 @@ const styles = StyleSheet.create({
   },
   avatarPreviewClose: { position: "absolute", right: 14, zIndex: 4 },
 
+  statsCard: {
+    marginTop: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: SURFACE,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: SURFACE_ALT,
+    paddingVertical: 12
+  },
   statsRow: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
-  statItem: { flex: 1, alignItems: "flex-start", minWidth: 0 },
-  statValue: { fontWeight: "800", color: TEXT, fontSize: 16, textAlign: "left" },
+  statItem: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: 0,
+    paddingHorizontal: 6
+  },
+  statValue: { fontWeight: "800", color: TEXT, fontSize: 17, textAlign: "center" },
   statLabel: {
-    marginTop: 2,
+    marginTop: 3,
     color: TEXT,
-    opacity: 0.62,
+    opacity: 0.65,
     fontWeight: "600",
     fontSize: 12,
     lineHeight: 14,
-    textAlign: "left"
+    textAlign: "center"
+  },
+  statDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: SURFACE_ALT
   },
 
   bio: { marginTop: 14, color: TEXT, fontWeight: "500", fontSize: 13, lineHeight: 19 },
@@ -2536,7 +2730,8 @@ const styles = StyleSheet.create({
     marginTop: 12,
     color: TEXT,
     fontWeight: "800",
-    fontSize: 15
+    fontSize: 20,
+    letterSpacing: -0.2
   },
   profileDisplayHandle: {
     marginTop: 2,
@@ -2554,16 +2749,24 @@ const styles = StyleSheet.create({
   },
   profileActionBtn: {
     flex: 1,
-    minHeight: 40,
-    borderRadius: 8,
+    minHeight: 42,
+    borderRadius: 999,
     backgroundColor: SURFACE,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 12,
+    gap: 7,
+    paddingHorizontal: 14,
     paddingVertical: 10
   },
+  profilePrimaryLimeBtn: {
+    backgroundColor: LIME,
+    borderColor: LIME
+  },
   profileActionBtnText: { color: TEXT, fontWeight: "700", fontSize: 14 },
-  profileFollowPrimaryBtn: { backgroundColor: LIME },
+  profileFollowPrimaryBtn: { backgroundColor: LIME, borderColor: LIME },
   profileFollowPrimaryBtnText: { color: "#111111", fontWeight: "800" },
 
   studioBtn: {
@@ -2593,13 +2796,28 @@ const styles = StyleSheet.create({
   galleryEmptySub: { color: "#a8a8a8", fontSize: 14, textAlign: "center", lineHeight: 20 },
   iconTabsRow: {
     flexDirection: "row",
-    justifyContent: "space-around",
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    backgroundColor: SURFACE,
+    borderRadius: 16,
+    borderWidth: 1,
     borderColor: SURFACE_ALT,
-    paddingBottom: 4,
-    marginHorizontal: 16
+    padding: 4,
+    marginTop: 14,
+    marginHorizontal: 16,
+    marginBottom: 10,
+    gap: 4
   },
-  iconTab: { alignItems: "center", minWidth: 56, paddingVertical: 8 },
+  iconTab: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: 0,
+    paddingVertical: 9,
+    borderRadius: 12
+  },
+  iconTabActive: {
+    backgroundColor: LIME
+  },
   profileTabIcon: { width: PROFILE_TAB_ICON, height: PROFILE_TAB_ICON },
   iconTabUnderline: { marginTop: 8, height: 2, width: 32, backgroundColor: LIME, borderRadius: 2 },
   iconTabSpacer: { marginTop: 8, height: 2, width: 32 },

@@ -22,7 +22,7 @@ async function readCachedBlockedUsers(viewerId?: string | number | null): Promis
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map((row) => {
+      .map((row): BlockedUser | null => {
         const userId = Number((row as BlockedUser)?.userId);
         if (!Number.isFinite(userId) || userId <= 0) return null;
         return {
@@ -31,7 +31,7 @@ async function readCachedBlockedUsers(viewerId?: string | number | null): Promis
           username: (row as BlockedUser)?.username ?? null,
           avatarUrl: (row as BlockedUser)?.avatarUrl ?? null,
           blockedAt: (row as BlockedUser)?.blockedAt
-        } satisfies BlockedUser;
+        };
       })
       .filter((row): row is BlockedUser => row != null);
   } catch {

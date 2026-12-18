@@ -175,7 +175,6 @@ export const COMMON_UI_EN = {
   languageNoteTitle: "About language",
   languageNoteBody:
     "Buttons, menus, and messages change with your language. Posts you write stay as you typed them unless they use common crop words from our dictionary.",
-  back: "Back",
   continue: "Continue",
   roleSelectionTitle: "How will you use Cropvibe?",
   roleSelectionSub: "Pick one — you can explore other areas anytime.",

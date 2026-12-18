@@ -32,7 +32,13 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import { useAppIsActive } from "../hooks/useAppIsActive";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { navigateToMyProfile, navigateToPublicProfile, navigateToHome, navigateToSchemes } from "../navigation/navigationRef";
+import {
+  navigateToHome,
+  navigateToMyProfile,
+  navigateToPublicProfile,
+  navigateToSchemes,
+  navigationRef
+} from "../navigation/navigationRef";
 import { stripLegacyCloudinaryUrl, isVideoMediaUrl } from "../utils/mediaUrls";
 import { takePendingJoinLive, subscribeJoinLive } from "../navigation/liveJoinBridge";
 import {
@@ -60,6 +66,7 @@ import {
 import { videoPlaybackUrl, videoPlaybackSources, nextVideoErrorAction, normalizeVideoPlaybackUri } from "../utils/videoPlaybackUrl";
 import { buildPostShareLink } from "../utils/postShare";
 import { AppTopBar, useModalTopChromeInset } from "../components/AppTopBar";
+import { HomeProviderBanners } from "../components/home/HomeProviderBanners";
 import { PostShareSheet } from "../components/PostShareSheet";
 import { PostRepostSheet } from "../components/PostRepostSheet";
 import { PostOptionsSheet } from "../components/PostOptionsSheet";
@@ -79,7 +86,6 @@ import { ReelStoryComposerModal } from "../components/ReelStoryComposerModal";
 import { ForwardMessageModal } from "./messaging/ForwardMessageModal";
 import { buildStoryForwardDmBody } from "./messaging/dmMessageFormats";
 import { DeactivatedContentPlaceholder, DeactivatedChromeWrap, useIsAccountDeactivated } from "../components/DeactivatedAccountGate";
-import { HomeProviderBanners } from "../components/home/HomeProviderBanners";
 import { useAuth } from "../auth/AuthContext";
 import {
   createHomeStory,
@@ -4345,11 +4351,12 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
           <View style={[styles.homeTopTabsRowDark, isCompactHomeChrome ? styles.homeTopTabsRowCompact : null]}>
             {visibleHomeTopTabs.map((tab) => {
               const isActive = activeHomeTab === tab;
+              const isSchemesTab = tab === "schemes";
               return (
                 <Pressable
                   key={tab}
                   onPress={() => {
-                    if (tab === "schemes") {
+                    if (isSchemesTab) {
                       navigateToSchemes();
                       return;
                     }
@@ -4361,8 +4368,23 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                     pressed ? { transform: [{ scale: 0.92 }] } : null
                   ]}
                 >
-                  <Animated.View style={[styles.homeTopTabPillDark, isActive ? styles.homeTopTabPillActiveDark : null]}>
-                    <Text style={[styles.homeTopTabTextDark, isActive ? styles.homeTopTabTextActivePillDark : null]}>
+                  <Animated.View
+                    style={[
+                      styles.homeTopTabPillDark,
+                      isActive ? styles.homeTopTabPillActiveDark : null,
+                      isSchemesTab && !isActive ? styles.homeTopTabPillSchemesDark : null
+                    ]}
+                  >
+                    {isSchemesTab ? (
+                      <Ionicons name="ribbon-outline" size={14} color={APP_LIME} />
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.homeTopTabTextDark,
+                        isActive ? styles.homeTopTabTextActivePillDark : null,
+                        isSchemesTab && !isActive ? styles.homeTopTabTextSchemesDark : null
+                      ]}
+                    >
                       {homeTabLabel(tab)}
                     </Text>
                   </Animated.View>
@@ -4399,6 +4421,9 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
     ({ item: post, index: _index }: { item: HomePost; index: number }) => {
       const reelContentWidth = reelFrameWidth > 0 ? reelFrameWidth : windowWidth;
       const pageH = effectiveReelSlotHeight;
+      const compactReelChrome = !reelImmersiveMode && pageH < 560;
+      const railIconSize = compactReelChrome ? 18 : REEL_ACTION_ICON;
+      const railLikeIconSize = compactReelChrome ? 19 : REEL_ACTION_ICON_LIKE;
       const isActiveVideo = Number(playingPostId) === Number(post.id) && !!post.videoUrl;
       const shouldPlayReel = isActiveVideo && canPlayReelFeed && !reelUserPaused;
       const nearActive =
@@ -4507,8 +4532,15 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                 )}
                 {reelUserPaused && isActiveVideo ? (
                   <View style={styles.reelPauseOverlay} pointerEvents="none">
-                    <Ionicons name="volume-mute" size={24} color="#fff" style={styles.reelPauseMuteIcon} />
-                    <Ionicons name="play" size={48} color="#fff" />
+                    <View style={styles.reelPauseGlassCircle}>
+                      <Ionicons name="play" size={32} color={APP_LIME} style={styles.reelPausePlayIcon} />
+                    </View>
+                    {isReelMuted ? (
+                      <View style={styles.reelPauseMutedPill}>
+                        <Ionicons name="volume-mute" size={14} color="#fff" />
+                        <Text style={styles.reelPauseMutedText}>Muted</Text>
+                      </View>
+                    ) : null}
                   </View>
                 ) : null}
               </View>
@@ -4634,20 +4666,77 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
             </View>
           ) : null}
           <LinearGradient
-            colors={["transparent", "rgba(0,0,0,0.45)", "rgba(0,0,0,0.92)"]}
-            locations={[0.25, 0.55, 1]}
+            colors={["transparent", "rgba(10,14,11,0.5)", "rgba(10,14,11,0.94)"]}
+            locations={[0.2, 0.56, 1]}
             style={styles.reelGradient}
             pointerEvents="none"
           />
+          <View
+            style={[
+              styles.reelTopOverlay,
+              { top: statusSafeTop + 12, paddingLeft: reelImmersiveMode ? 56 : 14 }
+            ]}
+            pointerEvents="box-none"
+          >
+            <View style={styles.reelTopBadge} pointerEvents="none">
+              <Ionicons
+                name={post.videoUrl ? "videocam" : isCarousel ? "images" : "leaf"}
+                size={12}
+                color={APP_LIME}
+              />
+              <Text style={styles.reelTopBadgeText}>
+                {post.videoUrl
+                  ? "REEL"
+                  : isCarousel
+                    ? `${(carouselPageByPostId[post.id] ?? 0) + 1}/${gallery.length}`
+                    : "FEED"}
+              </Text>
+            </View>
+            <View style={styles.reelTopActions} pointerEvents="auto">
+              {showVolumeControl ? (
+                <Pressable
+                  style={styles.reelTopGlassBtn}
+                  onPress={() => setIsReelMuted((v) => !v)}
+                  accessibilityRole="button"
+                  accessibilityLabel={isReelMuted ? "Unmute reel" : "Mute reel"}
+                >
+                  <Ionicons
+                    name={isReelMuted ? "volume-mute" : "volume-high"}
+                    size={17}
+                    color={isReelMuted ? "#fff" : APP_LIME}
+                  />
+                </Pressable>
+              ) : null}
+              <Pressable
+                style={[styles.reelTopGlassBtn, post.viewerHasSaved ? styles.reelTopGlassBtnActive : null]}
+                onPress={() => void togglePostSave(post)}
+                disabled={!!saveBusyByPostId[post.id]}
+                accessibilityRole="button"
+                accessibilityLabel={post.viewerHasSaved ? "Unsave reel" : "Save reel"}
+              >
+                <Ionicons
+                  name={post.viewerHasSaved ? "bookmark" : "bookmark-outline"}
+                  size={17}
+                  color={post.viewerHasSaved ? APP_LIME : "#fff"}
+                />
+              </Pressable>
+            </View>
+          </View>
           <ReelLikeBurst
             postId={post.id}
             trigger={reelLikeBurstByPostId[post.id] || 0}
             seenRef={reelLikeBurstSeenRef}
           />
           <View
-              style={[styles.reelOverlayWrap, { paddingBottom: Math.max(18, insets.bottom + 14) }]}
-              pointerEvents="box-none"
-            >
+            style={[
+              styles.reelOverlayWrap,
+              {
+                paddingTop: compactReelChrome ? 0 : 20,
+                paddingBottom: compactReelChrome ? Math.max(10, insets.bottom + 6) : Math.max(18, insets.bottom + 14)
+              }
+            ]}
+            pointerEvents="box-none"
+          >
             <View style={styles.reelLeftMeta} pointerEvents="auto">
               {(() => {
                 const resharers = latestResharersForDisplay(post).map((r) => ({
@@ -4716,7 +4805,7 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
               </View>
               {showMusicRow ? (
                 <View style={styles.reelMusicRow}>
-                  <Ionicons name="musical-notes" size={14} color="rgba(255,255,255,0.95)" />
+                  <Ionicons name="musical-notes" size={13} color={APP_LIME} />
                   <Text style={styles.reelMusicText} numberOfLines={1}>
                     {musicLabel}
                   </Text>
@@ -4728,9 +4817,14 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                 </Text>
               ) : null}
             </View>
-            <View style={styles.reelActionsCol} pointerEvents="auto">
-              <View style={styles.reelActionItem}>
+            <View style={[styles.reelActionsCol, compactReelChrome ? styles.reelActionsColCompact : null]} pointerEvents="auto">
+              <View style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}>
                 <Pressable
+                  style={[
+                    styles.reelActionGlassBtn,
+                    compactReelChrome ? styles.reelActionGlassBtnCompact : null,
+                    post.viewerHasLiked ? styles.reelActionGlassBtnActive : null
+                  ]}
                   onPress={() => {
                     const liked = !!(postLikedByIdRef.current[post.id] ?? post.viewerHasLiked);
                     if (!liked) triggerReelLikeBurst(post.id);
@@ -4743,7 +4837,7 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                 >
                   <Ionicons
                     name={post.viewerHasLiked ? "heart" : "heart-outline"}
-                    size={REEL_ACTION_ICON_LIKE}
+                    size={railLikeIconSize}
                     color={post.viewerHasLiked ? likeActiveColor : REEL_LIKE_COLOR}
                   />
                 </Pressable>
@@ -4759,51 +4853,62 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                   </Text>
                 </Pressable>
               </View>
-              <Pressable style={styles.reelActionItem} onPress={() => openCommentsForPost(post)}>
-                <Ionicons name="chatbubble-outline" size={REEL_ACTION_ICON} color="#fff" />
+              <Pressable
+                style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}
+                onPress={() => openCommentsForPost(post)}
+              >
+                <View style={[styles.reelActionGlassBtn, compactReelChrome ? styles.reelActionGlassBtnCompact : null]}>
+                  <Ionicons name="chatbubble-outline" size={railIconSize} color="#fff" />
+                </View>
                 <Text style={styles.reelActionCount}>{shownCommentsCount}</Text>
               </Pressable>
-              <Pressable style={styles.reelActionItem} onPress={() => setSharePost(post)}>
-                <Ionicons name="paper-plane-outline" size={REEL_ACTION_ICON} color="#fff" />
+              <Pressable
+                style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}
+                onPress={() => setSharePost(post)}
+              >
+                <View style={[styles.reelActionGlassBtn, compactReelChrome ? styles.reelActionGlassBtnCompact : null]}>
+                  <Ionicons name="paper-plane-outline" size={railIconSize} color="#fff" />
+                </View>
               </Pressable>
               {!isOwnPost ? (
                 <Pressable
-                  style={styles.reelActionItem}
+                  style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}
                   onPress={() => setRepostPost(post)}
                   accessibilityRole="button"
                   accessibilityLabel={post.viewerHasReshared ? t("removeRepost") : t("repost")}
                 >
-                  <Ionicons
-                    name={post.viewerHasReshared ? "repeat" : "repeat-outline"}
-                    size={REEL_ACTION_ICON + 3}
-                    color={post.viewerHasReshared ? APP_LIME : "#fff"}
-                  />
+                  <View
+                    style={[
+                      styles.reelActionGlassBtn,
+                      compactReelChrome ? styles.reelActionGlassBtnCompact : null,
+                      post.viewerHasReshared ? styles.reelActionGlassBtnActive : null
+                    ]}
+                  >
+                    <Ionicons
+                      name={post.viewerHasReshared ? "repeat" : "repeat-outline"}
+                      size={railIconSize + 1}
+                      color={post.viewerHasReshared ? APP_LIME : "#fff"}
+                    />
+                  </View>
                   <Text style={[styles.reelActionCount, post.viewerHasReshared ? styles.reelActionCountLiked : null]}>
                     {shownRepostsCount}
                   </Text>
                 </Pressable>
               ) : null}
-              <Pressable style={styles.reelActionItem} onPress={() => setActiveReelOptionsPost(post)}>
-                <Ionicons name="ellipsis-horizontal" size={REEL_ACTION_ICON} color="#fff" />
+              <Pressable
+                style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}
+                onPress={() => setActiveReelOptionsPost(post)}
+              >
+                <View style={[styles.reelActionGlassBtn, compactReelChrome ? styles.reelActionGlassBtnCompact : null]}>
+                  <Ionicons name="ellipsis-horizontal" size={railIconSize} color="#fff" />
+                </View>
               </Pressable>
-              {showVolumeControl ? (
-                <Pressable
-                  style={styles.reelActionItem}
-                  onPress={() => setIsReelMuted((v) => !v)}
-                  accessibilityRole="button"
-                  accessibilityLabel={isReelMuted ? "Unmute reel" : "Mute reel"}
-                >
-                  <Ionicons
-                    name={isReelMuted ? "volume-mute-outline" : "volume-high-outline"}
-                    size={REEL_ACTION_ICON}
-                    color="#fff"
-                  />
-                </Pressable>
-              ) : null}
               {thumbUri ? (
-                <Image source={{ uri: thumbUri }} style={styles.reelDiscThumb} />
+                <Image source={{ uri: thumbUri }} style={[styles.reelDiscThumb, compactReelChrome ? styles.reelDiscThumbCompact : null]} />
               ) : (
-                <View style={[styles.reelDiscThumb, styles.reelDiscThumbPlaceholder]} />
+                <View style={[styles.reelDiscThumb, compactReelChrome ? styles.reelDiscThumbCompact : null, styles.reelDiscThumbPlaceholder]}>
+                  <Ionicons name="disc-outline" size={compactReelChrome ? 15 : 18} color={APP_LIME} />
+                </View>
               )}
             </View>
             </View>
@@ -4959,7 +5064,7 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                 </Pressable>
               ) : null}
             <Pressable hitSlop={10} onPress={() => setActiveReelOptionsPost(post)} accessibilityLabel="Post options">
-              <Ionicons name="ellipsis-horizontal" size={18} color="#5f6f6a" />
+              <Ionicons name="ellipsis-horizontal" size={18} color="#a8b3af" />
             </Pressable>
             </View>
           </View>
@@ -5083,14 +5188,14 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                 <Ionicons
                   name={post.viewerHasLiked ? "heart" : "heart-outline"}
                   size={25}
-                  color={post.viewerHasLiked ? likeActiveColor : "#111"}
+                  color={post.viewerHasLiked ? likeActiveColor : "#f8fafc"}
                 />
               </Pressable>
               <Pressable style={styles.postActionIconBtn} onPress={() => openCommentsForPost(post)}>
-                <Ionicons name="chatbubble-outline" size={23} color="#111" />
+                <Ionicons name="chatbubble-outline" size={23} color="#f8fafc" />
               </Pressable>
               <Pressable style={styles.postActionIconBtn} onPress={() => setSharePost(post)}>
-                <Ionicons name="paper-plane-outline" size={22} color="#111" />
+                <Ionicons name="paper-plane-outline" size={22} color="#f8fafc" />
               </Pressable>
               {!isOwnPost ? (
                 <Pressable
@@ -5102,7 +5207,7 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                   <Ionicons
                     name={post.viewerHasReshared ? "repeat" : "repeat-outline"}
                     size={25}
-                    color={post.viewerHasReshared ? likeActiveColor : "#111"}
+                    color={post.viewerHasReshared ? likeActiveColor : "#f8fafc"}
                   />
                 </Pressable>
               ) : null}
@@ -5111,7 +5216,7 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
               <Ionicons
                 name={post.viewerHasSaved ? "bookmark" : "bookmark-outline"}
                 size={22}
-                color={post.viewerHasSaved ? likeActiveColor : "#111"}
+                color={post.viewerHasSaved ? likeActiveColor : "#f8fafc"}
               />
             </Pressable>
           </View>
@@ -5322,7 +5427,7 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
               <DeactivatedContentPlaceholder featureLabel="reels and posts" />
             ) : (
             <View
-              style={styles.reelFrame}
+              style={[styles.reelFrame, !reelImmersiveMode ? styles.reelFrameCard : null]}
               onLayout={(e) => {
                 const { width, height } = e.nativeEvent.layout;
                 if (!(width > 0 && height > 0)) return;
@@ -6134,8 +6239,8 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#f2f3f5" },
-  screenDark: { backgroundColor: APP_DARK_BG },
+  screen: { flex: 1, backgroundColor: "#121412" },
+  screenDark: { backgroundColor: "#121412" },
   reelsColumn: { flex: 1, minHeight: 0, flexDirection: "column" },
   homeTopChrome: { flexGrow: 0, flexShrink: 0 },
   storyRowScrollCompact: {
@@ -6162,6 +6267,14 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: "hidden",
     backgroundColor: APP_DARK_BG
+  },
+  reelFrameCard: {
+    marginHorizontal: 8,
+    marginTop: 6,
+    marginBottom: 6,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.18)"
   },
   reelFramePlaceholder: { flex: 1, backgroundColor: APP_DARK_BG },
   reelFrameList: { flex: 1 },
@@ -6252,12 +6365,88 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.28)",
+    backgroundColor: "rgba(10,14,11,0.28)",
+    gap: 12,
     zIndex: 6
+  },
+  reelPauseGlassCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: "rgba(14, 18, 15, 0.72)",
+    borderWidth: 1.5,
+    borderColor: "rgba(201, 255, 53, 0.62)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  reelPausePlayIcon: {
+    marginLeft: 4
+  },
+  reelPauseMutedPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(14, 18, 15, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5
+  },
+  reelPauseMutedText: {
+    color: "#fff",
+    fontSize: 12,
+    fontWeight: "700"
   },
   reelPauseMuteIcon: {
     marginBottom: 16,
     opacity: 0.95
+  },
+  reelTopOverlay: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    zIndex: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingRight: 14
+  },
+  reelTopBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(14, 18, 15, 0.64)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.34)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999
+  },
+  reelTopBadgeText: {
+    color: "#f4fbe8",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.9
+  },
+  reelTopActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  reelTopGlassBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "rgba(14, 18, 15, 0.64)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.18)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  reelTopGlassBtnActive: {
+    borderColor: "rgba(201, 255, 53, 0.6)",
+    backgroundColor: "rgba(201, 255, 53, 0.16)"
   },
   reelOverlayWrap: {
     position: "absolute",
@@ -6303,10 +6492,10 @@ const styles = StyleSheet.create({
   },
   reelAvatarSqText: { color: "#fff", fontWeight: "800", fontSize: 17 },
   reelUserName: {
-    color: "#C9FF35",
+    color: "#f8fafc",
     fontWeight: "800",
     fontSize: 16,
-    letterSpacing: 0.2,
+    letterSpacing: 0.1,
     textShadowColor: "rgba(0,0,0,0.75)",
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3
@@ -6314,36 +6503,46 @@ const styles = StyleSheet.create({
   reelFollowBtn: {
     flexShrink: 0,
     alignSelf: "center",
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    borderRadius: 999,
+    paddingHorizontal: 14,
     paddingVertical: 6,
     borderWidth: 1
   },
   reelFollowFollowing: {
-    backgroundColor: "transparent",
-    borderColor: "#C9FF35"
+    backgroundColor: "rgba(14, 18, 15, 0.56)",
+    borderColor: "rgba(201, 255, 53, 0.65)"
   },
   reelFollowRequested: {
     backgroundColor: "rgba(255,255,255,0.16)",
     borderColor: "rgba(255,255,255,0.35)"
   },
   reelFollowDefault: {
-    backgroundColor: "transparent",
-    borderColor: "rgba(255,255,255,0.55)"
+    backgroundColor: "#C9FF35",
+    borderColor: "#C9FF35"
   },
   reelFollowBtnText: { fontWeight: "800", fontSize: 12 },
   reelFollowBtnTextLime: { color: "#C9FF35" },
   reelFollowBtnTextMuted: { color: "rgba(255,255,255,0.92)" },
-  reelFollowBtnTextOnDark: { color: "#ffffff" },
-  reelMusicRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 },
+  reelFollowBtnTextOnDark: { color: "#121412" },
+  reelMusicRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginTop: 10,
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    backgroundColor: "rgba(14, 18, 15, 0.64)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5
+  },
   reelMusicText: {
     color: "rgba(255,255,255,0.95)",
-    fontSize: 13,
-    fontWeight: "600",
-    flex: 1,
-    textShadowColor: "rgba(0,0,0,0.65)",
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 2
+    fontSize: 12,
+    fontWeight: "700",
+    flexShrink: 1
   },
   reelCaptionDark: {
     color: "rgba(255,255,255,0.96)",
@@ -6355,25 +6554,52 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3
   },
-  reelActionsCol: { alignItems: "center", gap: 14, paddingBottom: 2, width: 44 },
+  reelActionsCol: { alignItems: "center", gap: 11, paddingBottom: 2, width: 50 },
+  reelActionsColCompact: { gap: 5, width: 44 },
   reelActionItem: { alignItems: "center", gap: 4 },
+  reelActionItemCompact: { gap: 2 },
+  reelActionGlassBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(14, 18, 15, 0.6)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  reelActionGlassBtnCompact: {
+    width: 34,
+    height: 34,
+    borderRadius: 17
+  },
+  reelActionGlassBtnActive: {
+    backgroundColor: "rgba(201, 255, 53, 0.16)",
+    borderColor: "rgba(201, 255, 53, 0.55)"
+  },
   reelActionCount: {
     color: "#fff",
     fontSize: 11,
-    fontWeight: "700",
-    textShadowColor: "rgba(0,0,0,0.55)",
+    fontWeight: "800",
+    textShadowColor: "rgba(0,0,0,0.7)",
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 2
   },
   reelActionCountLiked: { color: "#C9FF35" },
   reelDiscThumb: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.95)",
+    borderColor: "#C9FF35",
     marginTop: 4,
-    backgroundColor: "#2a2a2a"
+    backgroundColor: "#1b241d"
+  },
+  reelDiscThumbCompact: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    marginTop: 2
   },
   reelDiscThumbPlaceholder: { alignItems: "center", justifyContent: "center" },
   reelSeekWrap: {
@@ -6397,9 +6623,9 @@ const styles = StyleSheet.create({
     backgroundColor: "#C9FF35"
   },
   storyRowWrapDark: {
-    backgroundColor: APP_DARK_BG
+    backgroundColor: "#161916"
   },
-  storyNameDark: { fontSize: 9, color: "rgba(255,255,255,0.72)", marginTop: 5, fontWeight: "600", textAlign: "center", width: "100%" },
+  storyNameDark: { fontSize: 11, color: "#e2e8f0", marginTop: 5, fontWeight: "600", textAlign: "center", width: "100%" },
   storyRingSuggest: { backgroundColor: "#3b82f6" },
   storySuggestPress: { alignItems: "center" },
   suggestAddBadge: {
@@ -6417,14 +6643,16 @@ const styles = StyleSheet.create({
   },
   suggestAddBadgeDone: { backgroundColor: "#2e3842" },
   homeTopTabsBarDark: {
-    backgroundColor: APP_DARK_BG
+    paddingTop: 4,
+    paddingBottom: 2,
+    backgroundColor: "#161916"
   },
   homeTopTabsBarCompact: {
     paddingBottom: 0
   },
   homeTopTabsSeparator: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: "rgba(255,255,255,0.22)"
+    backgroundColor: "rgba(255,255,255,0.1)"
   },
   homeTopTabsBarLight: {
     backgroundColor: "#f2f3f5",
@@ -6448,18 +6676,29 @@ const styles = StyleSheet.create({
   homeTopTabPressablePressed: { opacity: 0.85 },
   homeTopTabPillDark: {
     height: 32,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    flexDirection: "row",
+    gap: 6,
     alignItems: "center",
     justifyContent: "center"
   },
+  homeTopTabPillSchemesDark: {
+    backgroundColor: "rgba(201, 255, 53, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.24)"
+  },
   homeTopTabPillActiveDark: {
-    minWidth: 89,
+    minWidth: 86,
     height: 32,
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingLeft: 24,
-    paddingRight: 24,
-    borderRadius: 9,
-    backgroundColor: "#303132",
+    paddingTop: 7,
+    paddingBottom: 7,
+    paddingLeft: 20,
+    paddingRight: 20,
+    borderRadius: 999,
+    backgroundColor: "rgba(201, 255, 53, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.45)",
     overflow: "hidden"
   },
   homeTopTabTextDark: {
@@ -6468,6 +6707,10 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     lineHeight: 16,
     textAlign: "center"
+  },
+  homeTopTabTextSchemesDark: {
+    color: APP_LIME,
+    fontWeight: "700"
   },
   homeTopTabTextActivePillDark: { color: "#C9FF35", fontWeight: "700", lineHeight: 16, textAlign: "center" },
   feedBottomDark: { backgroundColor: APP_DARK_BG, paddingTop: 4 },
@@ -6491,7 +6734,7 @@ const styles = StyleSheet.create({
     gap: 10
   },
   storyRowWrap: {
-    backgroundColor: "#ffffff"
+    backgroundColor: "#161916"
   },
   storyItem: { alignItems: "center", width: 70 },
   storyRing: {
@@ -6548,7 +6791,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  storyName: { fontSize: 8, color: "#7f868a", marginTop: 5, fontWeight: "500", textAlign: "center", width: "100%" },
+  storyName: { fontSize: 11, color: "#e2e8f0", marginTop: 5, fontWeight: "600", textAlign: "center", width: "100%" },
   homeTopTabsRow: {
     flexDirection: "row",
     paddingHorizontal: 4,
@@ -6566,12 +6809,17 @@ const styles = StyleSheet.create({
   homeTopTabPillActive: { backgroundColor: "#303132" },
   homeTopTabText: { fontSize: 14, color: "#374151", fontWeight: "500" },
   homeTopTabTextActive: { color: "#C9FF35", fontWeight: "700" },
-  feedBottom: { paddingBottom: 100 },
+  feedBottom: { paddingBottom: 100, backgroundColor: "#121412" },
   feedLoadMoreFooter: { paddingVertical: 18, alignItems: "center" },
   postCard: {
-    backgroundColor: "#fff",
-    marginTop: 10,
-    paddingBottom: 10
+    backgroundColor: "#1B1F1B",
+    marginHorizontal: 10,
+    marginTop: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    overflow: "hidden",
+    paddingBottom: 12
   },
   repostHeader: {
     flexDirection: "row",
@@ -6581,12 +6829,12 @@ const styles = StyleSheet.create({
     paddingTop: 10
   },
   repostHeaderText: {
-    color: "#7a8680",
+    color: "#a8b3af",
     fontSize: 13,
     fontWeight: "700"
   },
   repostQuote: {
-    color: "#111",
+    color: "#f8fafc",
     fontSize: 14,
     lineHeight: 20,
     paddingHorizontal: 12,
@@ -6598,18 +6846,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 10,
-    paddingTop: 8,
-    paddingBottom: 8
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 10
   },
   postTopActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   followChip: {
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: APP_LIME,
-    backgroundColor: "#eef8f1",
-    paddingHorizontal: 10,
-    paddingVertical: 4
+    borderColor: "rgba(201, 255, 53, 0.5)",
+    backgroundColor: "rgba(201, 255, 53, 0.14)",
+    paddingHorizontal: 12,
+    paddingVertical: 5
   },
   followChipText: { color: APP_LIME, fontWeight: "800", fontSize: 12 },
   postUserRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, marginRight: 8 },
@@ -6622,9 +6870,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  userAvatarText: { color: "#fff", fontWeight: "700" },
-  userName: { color: "#1f2c29", fontWeight: "700", fontSize: 14 },
-  timeText: { color: "#6d7d79", fontWeight: "500" },
+  userAvatarText: { color: "#121412", fontWeight: "700" },
+  userName: { color: "#f8fafc", fontWeight: "700", fontSize: 14 },
+  timeText: { color: "#94a3b8", fontWeight: "500" },
   postMedia: {
     width: "100%",
     aspectRatio: 1,
@@ -6802,32 +7050,32 @@ const styles = StyleSheet.create({
   postViewerVideo: { width: "100%", height: "100%" },
   postViewerFallback: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
   postViewerFallbackText: { color: "rgba(255,255,255,0.8)" },
-  likes: { marginTop: 6, paddingHorizontal: 10, fontWeight: "700", color: "#1f2c29", fontSize: 13 },
+  likes: { marginTop: 8, paddingHorizontal: 12, fontWeight: "700", color: "#f8fafc", fontSize: 13 },
   postMusicRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     marginTop: 6,
-    paddingHorizontal: 10
+    paddingHorizontal: 12
   },
-  postMusicText: { color: "#5f6f6a", fontSize: 12, fontWeight: "600", flex: 1 },
-  caption: { marginTop: 4, paddingHorizontal: 10, color: "#1f2c29", lineHeight: 20, fontSize: 13 },
-  captionUser: { fontWeight: "700" },
-  friendLikeMeta: { marginTop: 4, paddingHorizontal: 10, color: "#4b5e59", fontSize: 12, fontWeight: "700" },
-  comments: { marginTop: 4, paddingHorizontal: 10, color: "#637571", fontSize: 13 },
+  postMusicText: { color: "#a8b3af", fontSize: 12, fontWeight: "600", flex: 1 },
+  caption: { marginTop: 4, paddingHorizontal: 12, color: "#e2e8f0", lineHeight: 20, fontSize: 13 },
+  captionUser: { fontWeight: "700", color: "#ffffff" },
+  friendLikeMeta: { marginTop: 4, paddingHorizontal: 12, color: "#a8b3af", fontSize: 12, fontWeight: "700" },
+  comments: { marginTop: 4, paddingHorizontal: 12, color: "#94a3b8", fontSize: 13 },
   emptyTabWrap: {
     marginHorizontal: 12,
     marginTop: 18,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#dce4e1",
-    backgroundColor: "#fff",
-    paddingVertical: 16,
+    borderColor: "rgba(255,255,255,0.08)",
+    backgroundColor: "#1B1F1B",
+    paddingVertical: 18,
     paddingHorizontal: 14,
     alignItems: "center"
   },
-  emptyTabTitle: { fontWeight: "900", color: "#22312d", fontSize: 15 },
-  emptyTabSub: { marginTop: 6, color: "#5b6965", fontWeight: "600" }
+  emptyTabTitle: { fontWeight: "900", color: APP_LIME, fontSize: 15 },
+  emptyTabSub: { marginTop: 6, color: "#a8b3af", fontWeight: "600" }
   ,
   commentsSheetRoot: {
     flex: 1

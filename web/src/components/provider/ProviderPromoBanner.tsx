@@ -3,38 +3,35 @@ import type { ProviderJourney } from "./useProviderJourney";
 import "./ProviderPromoBanner.css";
 
 export function ProviderPromoBanner({ journey }: { journey: ProviderJourney }) {
-  const slides =
+  const action =
     journey.kind === "not_submitted"
-      ? [
-          {
-            kicker: "Earn with Your Farm Equipment",
-            title: "Turn your idle machinery into income.",
-            subtitle: "Your Equipment. Your Earnings."
-          },
-          {
-            kicker: "Your Equipment. Your Earnings.",
-            title: "List tractors and harvesters",
-            subtitle: "Connect with farmers looking to rent on CropVibe."
-          }
-        ]
-      : [
-          {
-            kicker: "Rental provider",
-            title: journey.action,
-            subtitle: journey.rentalsDetail
-          }
-        ];
+      ? "Get started"
+      : journey.kind === "pending"
+        ? "View status"
+        : journey.kind === "rejected"
+          ? "Update details"
+          : journey.kind === "approved"
+            ? "Open dashboard"
+            : "Manage listings";
 
   return (
     <div className="provider-banners">
-      {slides.map((slide) => (
-        <Link key={slide.title} className="provider-banners__card" to={journey.to}>
-          <small>{slide.kicker}</small>
-          <strong>{slide.title}</strong>
-          <em>{slide.subtitle}</em>
-          <b>{journey.action} →</b>
-        </Link>
-      ))}
+      <Link className="provider-banners__card" to={journey.to}>
+        <span className="provider-banners__icon" aria-hidden>
+          <svg viewBox="0 0 24 24">
+            <path d="M3 10.5 12 3l9 7.5" />
+            <path d="M5.5 9.5V21h13V9.5M9.5 21v-7h5v7" />
+          </svg>
+        </span>
+        <span className="provider-banners__copy">
+          <small>Rental provider</small>
+          <strong>{journey.rentalsTitle}</strong>
+          <em>{journey.rentalsDetail}</em>
+        </span>
+        <span className="provider-banners__action">
+          <span>{action}</span><b aria-hidden>›</b>
+        </span>
+      </Link>
     </div>
   );
 }

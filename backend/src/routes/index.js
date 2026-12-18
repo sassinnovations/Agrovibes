@@ -5871,7 +5871,7 @@ router.get("/v1/social/notifications", authRequired, async (req, res) => {
         n.actor_id AS "actorId",
         n.post_id AS "postId",
         n.comment_excerpt AS "commentExcerpt",
-        u.full_name AS "actorName",
+        COALESCE(NULLIF(TRIM(u.full_name), ''), 'Cropvibe') AS "actorName",
         NULLIF(TRIM(u.avatar_url), '') AS "actorAvatarUrl",
         COALESCE(f.status, 'pending') AS "followStatus",
         CASE
@@ -5887,7 +5887,7 @@ router.get("/v1/social/notifications", authRequired, async (req, res) => {
         p.live_status AS "postLiveStatus",
         p.live_ended_at AS "postLiveEndedAt"
       FROM social_notifications n
-      JOIN learn_users u ON u.id = n.actor_id
+      LEFT JOIN learn_users u ON u.id = n.actor_id
       LEFT JOIN social_follows f ON f.id = n.follow_id
       LEFT JOIN home_posts p ON p.id = n.post_id
       WHERE n.user_id = $1
@@ -5902,7 +5902,7 @@ router.get("/v1/social/notifications", authRequired, async (req, res) => {
           )
         )
       ORDER BY n.created_at DESC
-      LIMIT 50
+      LIMIT 200
       `,
       [currentUserId]
     );
@@ -12592,10 +12592,14 @@ router.get("/v1/admin/listings", authRequired, requireRole("admin"), async (req,
   }
 });
 
-function notifyRentalUser(userId, title, body, type) {
+function notifyRentalUser(userId, title, body, type, metadata = null) {
   const id = Number(userId);
   if (!Number.isFinite(id) || id <= 0) return;
-  const note = `${String(title || "Cropvibe")}. ${String(body || "")}`.trim();
+  const readableNote = `${String(title || "Cropvibe")}. ${String(body || "")}`.trim();
+  const bookingId = Number(metadata?.bookingId);
+  const note = Number.isFinite(bookingId) && bookingId > 0
+    ? JSON.stringify({ kind: "rental_booking", bookingId, message: readableNote })
+    : readableNote;
   const kind = String(type || "rental_update");
   void (async () => {
     try {
@@ -12666,12 +12670,19 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
           note
         });
         res.status(201).json({ booking: created.booking });
+        notifyRentalUser(
+          userId,
+          "Booking requested",
+          `Your request for ${created.listingTitle} on ${bookingDate} at ${bookingTime} was sent to the provider.`,
+          "rental_booking_requested"
+        );
         if (created.providerUserId > 0) {
           notifyRentalUser(
             created.providerUserId,
             "New booking request",
             `${created.listingTitle} requested for ${bookingDate} at ${bookingTime}. Approve or reject in provider bookings.`,
-            "rental_booking_created"
+            "rental_booking_created",
+            { bookingId: created.booking?.id }
           );
         }
         return;
@@ -12706,8 +12717,14 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
       [userId, listingId || null, title, category, location, bookingDate, note, providerUserId || null]
     );
     res.status(201).json({ booking: inserted.rows[0] });
+    notifyRentalUser(
+      userId,
+      "Booking requested",
+      `Your booking request for ${title} on ${bookingDate} was submitted.`,
+      "rental_booking_requested"
+    );
     if (providerUserId > 0) {
-      notifyRentalUser(providerUserId, "New booking", `${title} was booked for ${bookingDate}.`, "rental_booking_created");
+      notifyRentalUser(providerUserId, "New booking", `${title} was booked for ${bookingDate}.`, "rental_booking_created", { bookingId: inserted.rows[0]?.id });
     }
   } catch (error) {
     res.status(500).json({ message: "Failed to save booking", error: error?.message || String(error) });
@@ -12880,14 +12897,16 @@ router.patch("/v1/provider/bookings/:id", authRequired, async (req, res) => {
         decided.customerId,
         "Booking declined",
         `${decided.title} was declined by the provider.`,
-        "rental_booking_rejected"
+        "rental_booking_rejected",
+        { bookingId }
       );
     } else {
       notifyRentalUser(
         decided.customerId,
         "Payment required",
         `${decided.title} was approved. Complete payment within 30 minutes to confirm.`,
-        "rental_booking_payment_due"
+        "rental_booking_payment_due",
+        { bookingId }
       );
     }
   } catch (error) {
@@ -13117,6 +13136,7 @@ router.post("/v1/admin/kyc/:id/respond", authRequired, requireRole("admin"), asy
         message
       ]
     );
+    emitNotificationSync(row.userId, { unreadDelta: 1 });
     res.json({ submission: row });
   } catch (error) {
     res.status(500).json({ message: "Failed to update KYC submission", error: error?.message || String(error) });

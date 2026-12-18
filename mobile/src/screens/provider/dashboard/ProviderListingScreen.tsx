@@ -1,23 +1,31 @@
-import React, { useCallback, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Ionicons } from "@expo/vector-icons";
-import { ProviderChromeHeader } from "./ProviderChrome";
+import React, { useCallback, useState } from "react";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../../../auth/AuthContext";
-import { APP_LIME, APP_TEXT, APP_TEXT_MUTED } from "../../../theme/appColors";
 import {
   getProviderListings,
   getProviderRegistrationDraft,
   listingStatusText,
-  uploadLocalListings,
   syncProviderRegistrationFromApi,
+  uploadLocalListings,
   type ProviderApprovalStatus,
   type ProviderListingRecord
 } from "../../../services/providerWorkflow";
+import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../../theme/appColors";
+import { ProviderChromeHeader } from "./ProviderChrome";
 
-const BG = "#303132";
-const CARD = "#373838";
+function statusTone(status?: string) {
+  const s = String(status || "").toLowerCase();
+  if (s === "approved") {
+    return { label: "LIVE", bg: "rgba(34, 197, 94, 0.16)", border: "rgba(34, 197, 94, 0.45)", text: "#86efac" };
+  }
+  if (s === "rejected") {
+    return { label: "REJECTED", bg: "rgba(239, 68, 68, 0.16)", border: "rgba(239, 68, 68, 0.45)", text: "#fca5a5" };
+  }
+  return { label: "IN REVIEW", bg: "rgba(250, 204, 21, 0.16)", border: "rgba(250, 204, 21, 0.45)", text: "#fde047" };
+}
 
 export function ProviderListingScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
@@ -44,7 +52,7 @@ export function ProviderListingScreen() {
     } finally {
       setRefreshing(false);
     }
-  }, [navigation, token]);
+  }, [token]);
 
   useFocusEffect(
     useCallback(() => {
@@ -52,23 +60,30 @@ export function ProviderListingScreen() {
     }, [load])
   );
 
+  const canCreate = registrationStatus === "approved" && bankReady;
+
   return (
     <View style={styles.screen}>
       <ProviderChromeHeader />
-      <Pressable style={styles.refreshBtn} onPress={() => void load()} disabled={refreshing}>
-        <Text style={styles.refreshText}>{refreshing ? "Refreshing…" : "Refresh status"}</Text>
-      </Pressable>
       <ScrollView
         contentContainerStyle={styles.body}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load()} tintColor={APP_LIME} />}
       >
-        <Text style={styles.title}>Your listings</Text>
-        <Text style={styles.sub}>Create a rental, service, store, or educator listing.</Text>
+        <View style={styles.topRow}>
+          <View style={styles.topCopy}>
+            <Text style={styles.title}>Asset Portfolio</Text>
+            <Text style={styles.sub}>Publish tractors, drones, farmland, storage & services.</Text>
+          </View>
+          <Pressable style={styles.refreshBtn} onPress={() => void load()} disabled={refreshing} accessibilityLabel="Refresh listings">
+            <Ionicons name="refresh" size={18} color={APP_LIME} />
+          </Pressable>
+        </View>
+
         {registrationStatus === "approved" && !bankReady ? (
           <View style={styles.pendingCard}>
-            <Text style={styles.pendingTitle}>Add bank details first</Text>
-            <Text style={styles.pendingSub}>Listings stay closed until the bank account is saved.</Text>
+            <Text style={styles.pendingTitle}>Link your bank account first</Text>
+            <Text style={styles.pendingSub}>Add your payout bank account to unlock new equipment and land listings.</Text>
             <Pressable
               style={styles.bankBtn}
               onPress={() => navigation.navigate("ProviderBankDetails", { purpose: "payouts" })}
@@ -78,6 +93,7 @@ export function ProviderListingScreen() {
             </Pressable>
           </View>
         ) : null}
+
         {registrationStatus !== "approved" ? (
           <View style={styles.pendingCard}>
             <Text style={styles.pendingTitle}>
@@ -94,69 +110,101 @@ export function ProviderListingScreen() {
             </Text>
           </View>
         ) : null}
-        {bankReady
-          ? listings.map((listing) => (
-              <View key={listing.id} style={styles.listingCard}>
-                <Text style={styles.listingTitle}>{listing.title}</Text>
-                <Text style={styles.listingMeta}>
-                  {listing.category} · {listing.channel}
-                </Text>
-                <Text style={styles.listingStatus}>{listingStatusText(listing)}</Text>
-              </View>
-            ))
-          : null}
+
         {registrationStatus !== "approved" || bankReady ? (
-        <Pressable
-          style={styles.cta}
-          onPress={() => {
-            if (registrationStatus === "approved" && bankReady) {
-              navigation.navigate("ProviderNewListing");
-              return;
-            }
-            navigation.navigate("Overview");
-          }}
-          accessibilityRole="button"
-        >
-          <Ionicons name="add" size={22} color="#000" />
-          <Text style={styles.ctaText}>New Listing</Text>
-        </Pressable>
+          <Pressable
+            style={styles.cta}
+            onPress={() => {
+              if (canCreate) {
+                navigation.navigate("ProviderNewListing");
+                return;
+              }
+              navigation.navigate("Overview");
+            }}
+            accessibilityRole="button"
+          >
+            <Ionicons name="add-circle" size={20} color={APP_TEXT_ON_LIME} />
+            <Text style={styles.ctaText}>Add New Listing</Text>
+          </Pressable>
         ) : null}
+
+        {bankReady && listings.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <MaterialCommunityIcons name="tractor" size={28} color={APP_LIME} />
+            <Text style={styles.emptyTitle}>No listings yet</Text>
+            <Text style={styles.emptySub}>Tap "Add New Listing" above to list your first equipment, land, or service.</Text>
+          </View>
+        ) : null}
+
+        {bankReady
+          ? listings.map((listing) => {
+              const tone = statusTone(listing.status);
+              return (
+                <View key={listing.id} style={styles.listingCard}>
+                  <View style={styles.listingHead}>
+                    <View style={styles.listingIconWell}>
+                      <MaterialCommunityIcons name="tractor" size={20} color={APP_LIME} />
+                    </View>
+                    <View style={styles.listingCopy}>
+                      <Text style={styles.listingTitle} numberOfLines={1}>
+                        {listing.title}
+                      </Text>
+                      <Text style={styles.listingMeta} numberOfLines={1}>
+                        {listing.category} · {listing.channel}
+                        {listing.dailyRate ? ` · ₹${Math.round(listing.dailyRate).toLocaleString("en-IN")}/${listing.rateUnit || "Day"}` : ""}
+                      </Text>
+                    </View>
+                    <View style={[styles.badge, { backgroundColor: tone.bg, borderColor: tone.border }]}>
+                      <Text style={[styles.badgeText, { color: tone.text }]}>{tone.label}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.listingStatus}>{listingStatusText(listing)}</Text>
+                </View>
+              );
+            })
+          : null}
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: BG },
-  refreshBtn: { alignSelf: "flex-end", marginRight: 16, marginTop: 8, paddingVertical: 6, paddingHorizontal: 10 },
-  refreshText: { color: APP_LIME, fontSize: 13, fontWeight: "700" },
+  screen: { flex: 1, backgroundColor: "#121412" },
   body: {
-    alignItems: "center",
-    paddingHorizontal: 28,
-    paddingTop: 28,
-    paddingBottom: 32
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 36
   },
-  title: { color: APP_LIME, fontSize: 22, fontWeight: "800" },
-  sub: {
-    color: APP_TEXT_MUTED,
-    fontSize: 13,
-    textAlign: "center",
-    marginTop: 8,
-    marginBottom: 20,
-    lineHeight: 18
+  topRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 12,
+    marginBottom: 16
+  },
+  topCopy: { flex: 1 },
+  title: { color: "#ffffff", fontSize: 24, fontWeight: "800" },
+  sub: { color: APP_TEXT_MUTED, fontSize: 13, marginTop: 4, lineHeight: 18 },
+  refreshBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    alignItems: "center",
+    justifyContent: "center"
   },
   pendingCard: {
-    width: "100%",
-    maxWidth: 398,
     marginBottom: 14,
-    padding: 12,
-    borderRadius: 10,
+    padding: 14,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: "rgba(201,255,53,0.35)",
-    backgroundColor: "rgba(0,0,0,0.25)"
+    backgroundColor: "#19261C"
   },
-  pendingTitle: { color: APP_LIME, fontSize: 13, fontWeight: "700", marginBottom: 4 },
-  pendingSub: { color: APP_TEXT_MUTED, fontSize: 12, lineHeight: 17 },
+  pendingTitle: { color: APP_LIME, fontSize: 14, fontWeight: "800", marginBottom: 4 },
+  pendingSub: { color: "#d5e4da", fontSize: 12, lineHeight: 18 },
   bankBtn: {
     alignSelf: "flex-start",
     marginTop: 12,
@@ -165,26 +213,56 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8
   },
-  bankBtnText: { color: "#1a1a1a", fontSize: 13, fontWeight: "800" },
-  listingCard: {
-    width: "100%",
-    maxWidth: 398,
-    backgroundColor: CARD,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12
-  },
-  listingTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "800" },
-  listingMeta: { color: APP_TEXT_MUTED, fontSize: 12, marginTop: 4 },
-  listingStatus: { color: APP_LIME, fontSize: 12, fontWeight: "700", marginTop: 8 },
+  bankBtnText: { color: APP_TEXT_ON_LIME, fontSize: 13, fontWeight: "800" },
   cta: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 8,
     backgroundColor: APP_LIME,
-    borderRadius: 10,
+    borderRadius: 999,
     paddingHorizontal: 18,
-    paddingVertical: 12
+    paddingVertical: 13,
+    marginBottom: 16
   },
-  ctaText: { color: "#000", fontSize: 15, fontWeight: "800" }
+  ctaText: { color: APP_TEXT_ON_LIME, fontSize: 14, fontWeight: "800" },
+  emptyCard: {
+    backgroundColor: "#1B1F1B",
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    padding: 24,
+    alignItems: "center",
+    gap: 8
+  },
+  emptyTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "800" },
+  emptySub: { color: APP_TEXT_MUTED, fontSize: 13, textAlign: "center", lineHeight: 19 },
+  listingCard: {
+    backgroundColor: "#1B1F1B",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    padding: 14,
+    marginBottom: 12
+  },
+  listingHead: { flexDirection: "row", alignItems: "center", gap: 12 },
+  listingIconWell: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: "rgba(201, 255, 53, 0.12)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  listingCopy: { flex: 1, minWidth: 0 },
+  listingTitle: { color: APP_TEXT, fontSize: 15, fontWeight: "800" },
+  listingMeta: { color: APP_TEXT_MUTED, fontSize: 12, marginTop: 3 },
+  badge: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3
+  },
+  badgeText: { fontSize: 10, fontWeight: "800" },
+  listingStatus: { color: APP_LIME, fontSize: 12, fontWeight: "700", marginTop: 10 }
 });

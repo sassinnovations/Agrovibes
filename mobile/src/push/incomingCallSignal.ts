@@ -7,7 +7,7 @@ import { isCalleeRingCancelledSignal } from "../screens/messaging/dmMessageForma
 import type { DirectMessageItem } from "../services/api";
 
 export type CallCancelledPush = {
-  roomName: string;
+  roomName?: string;
   callerId?: number;
 };
 

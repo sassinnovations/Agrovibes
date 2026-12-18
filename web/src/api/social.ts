@@ -26,6 +26,7 @@ export interface SocialPostActivityNotification {
   postImageUrl?: string | null;
   postVideoUrl?: string | null;
   commentExcerpt?: string | null;
+  bookingId?: number | null;
   postLiveStatus?: string | null;
   postLiveEndedAt?: string | null;
 }

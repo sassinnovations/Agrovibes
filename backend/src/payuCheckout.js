@@ -21,8 +21,9 @@ function payuConfig() {
   const saltV2 = envSecret("PAYU_MERCHANT_SALT_V2");
   const live = String(process.env.PAYU_MODE || "test").trim().toLowerCase() === "live";
   const modeRaw = String(process.env.PAYU_HASH_MODE || "").trim().toLowerCase();
-  // Dual when explicitly requested, or when Salt v2 is present (PayU expects {"v1","v2"}).
-  const hashMode = modeRaw === "dual" || modeRaw === "v1v2" || Boolean(saltV2) ? "dual" : "v1";
+  // Hosted Checkout (_payment) requires plain lowercase SHA-512 hex (`v1`);
+  // PayU rejects JSON {"v1","v2"} on standard _payment form submissions unless json mode is explicitly requested.
+  const hashMode = modeRaw === "json" || modeRaw === "v1v2_json" ? "dual" : "v1";
   return {
     key,
     salt,

@@ -1334,6 +1334,8 @@ export function CreateModal({
     }
     const assets: ImagePicker.ImagePickerAsset[] = selected.map((a) => ({
       uri: a.uri,
+      width: 0,
+      height: 0,
       fileName: a.filename,
       duration: a.duration ?? undefined,
       type: a.mediaType === "video" ? "video" : "image",
@@ -2056,7 +2058,7 @@ export function CreateModal({
       return;
     }
     if (entryType === "post") {
-      if (Platform.OS === "web") {
+      if ((Platform.OS as string) === "web") {
         await launchWebOrNativeImageLibrary();
         return;
       }
@@ -5265,7 +5267,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8
   },
   igCameraEntryRootWeb: {
-    minHeight: "100vh",
+    minHeight: "100vh" as unknown as number,
     width: "100%"
   },
   igCamTopRow: {

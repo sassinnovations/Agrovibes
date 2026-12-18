@@ -10,7 +10,7 @@ export function MessagesPage() {
     <div className={`messages-page${chatOpen ? " messages-page--chat-open" : ""}`}>
       <aside className="messages-page__inbox">
         <header className="messages-page__head">
-          <h1>Messages</h1>
+          <div><h1>Messages</h1><p>Keep in touch with your community</p></div>
         </header>
         <MessagesInbox />
       </aside>

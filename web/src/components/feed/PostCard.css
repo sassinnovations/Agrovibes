@@ -1,16 +1,17 @@
 .post-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  margin-bottom: 24px;
+  border-radius: 16px;
+  margin: 0 auto 22px;
   overflow: hidden;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
 }
 
 .post-card__head {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 14px 18px;
 }
 
 .post-card__author {
@@ -27,8 +28,8 @@
 }
 
 .post-card__avatar {
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background: #333;
   display: flex;
@@ -76,10 +77,12 @@
   justify-content: center;
 }
 
-/* Full-width reel — 4:5 fills the card (9/16 + max-height was shrinking width) */
+/* Keep the complete source frame visible; the media ratio is set from video metadata. */
 .post-card--reel .post-card__media {
-  aspect-ratio: 4 / 5;
+  aspect-ratio: 9 / 16;
   height: auto;
+  max-height: min(82vh, 960px);
+  overflow: hidden;
 }
 
 .post-card__img,
@@ -88,6 +91,10 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.post-card--reel .post-card__video {
+  object-fit: contain;
 }
 
 .post-card__media--reel {

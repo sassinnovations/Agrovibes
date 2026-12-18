@@ -47,7 +47,13 @@ function ActivitySection({ title, rows }: SectionItem) {
           <Text style={styles.sectionTitle}>{title}</Text>
         </View>
         {rows.map((row, index) => (
-          <ActivityRow key={row.key} {...row} showDivider={index < rows.length - 1} />
+          <ActivityRow
+            key={row.key}
+            title={row.title}
+            icon={row.icon}
+            onPress={row.onPress}
+            showDivider={index < rows.length - 1}
+          />
         ))}
       </View>
     </View>

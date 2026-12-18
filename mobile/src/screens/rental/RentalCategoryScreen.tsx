@@ -100,21 +100,30 @@ function liveListingToCatalog(row: {
   };
 }
 
+function parseCoord(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value !== 0) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed !== 0) return parsed;
+  }
+  return undefined;
+}
+
 export function RentalCategoryScreen() {
   useAndroidNestedStackBack();
   const { token, user } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, "RentalCategory">>();
   const location = route.params?.location || "Telangana";
-  const nearLat = Number.isFinite(Number(route.params?.lat)) ? Number(route.params?.lat) : Number(user?.locationLat);
-  const nearLng = Number.isFinite(Number(route.params?.lng)) ? Number(route.params?.lng) : Number(user?.locationLng);
+  const nearLat = parseCoord(route.params?.lat) ?? parseCoord(user?.locationLat);
+  const nearLng = parseCoord(route.params?.lng) ?? parseCoord(user?.locationLng);
   const category = rentalCategoryById(route.params?.categoryId || "");
   const routeSub = String(route.params?.sub || "").trim();
   const { width } = useWindowDimensions();
   const subs = category ? RENTAL_CATALOG_SUBS[category.id] ?? [] : [];
   const [activeSub, setActiveSub] = useState(() => {
     if (routeSub && subs.some((item) => item.id === routeSub)) return routeSub;
-    return subs[0]?.id ?? "";
+    return "";
   });
   const [selected, setSelected] = useState<RentalCatalogItem | null>(null);
   const [option, setOption] = useState("");
@@ -146,7 +155,7 @@ export function RentalCategoryScreen() {
 
   useEffect(() => {
     const next =
-      routeSub && subs.some((item) => item.id === routeSub) ? routeSub : subs[0]?.id ?? "";
+      routeSub && subs.some((item) => item.id === routeSub) ? routeSub : "";
     setActiveSub(next);
     setSelected(null);
   }, [category?.id, routeSub]);
@@ -156,15 +165,17 @@ export function RentalCategoryScreen() {
     return liveItems.filter((item) => item.categoryId === category.id && (!activeSub || item.subCategoryId === activeSub));
   }, [activeSub, category, liveItems]);
 
-  const mainWidth = width - SIDEBAR_W;
-  const cardWidth = Math.floor((mainWidth - 16 - 8) / 2);
+  const cols = width >= 720 ? 3 : 2;
+  const gridPad = 16;
+  const gridGap = 10;
+  const cardWidth = Math.floor((width - gridPad * 2 - gridGap * (cols - 1)) / cols);
   const rows = useMemo(() => {
-    const pairs: { id: string; left: RentalCatalogItem; right?: RentalCatalogItem }[] = [];
-    for (let index = 0; index < items.length; index += 2) {
-      pairs.push({ id: items[index].id, left: items[index], right: items[index + 1] });
+    const groups: { id: string; items: RentalCatalogItem[] }[] = [];
+    for (let index = 0; index < items.length; index += cols) {
+      groups.push({ id: items[index].id, items: items.slice(index, index + cols) });
     }
-    return pairs;
-  }, [items]);
+    return groups;
+  }, [cols, items]);
 
   const ownListing = (item: RentalCatalogItem) =>
     Number(item.providerUserId) > 0 && Number(item.providerUserId) === Number(user?.id);
@@ -226,7 +237,25 @@ export function RentalCategoryScreen() {
         </ScrollView>
       ) : (
         <View style={styles.body}>
-          <ScrollView style={styles.sidebar} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.subBar}
+            contentContainerStyle={styles.subBarContent}
+          >
+            <Pressable
+              style={styles.sidePress}
+              onPress={() => setActiveSub("")}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeSub === "" }}
+            >
+              <View style={[styles.sideCard, activeSub === "" ? styles.sideCardOn : null]}>
+                <Ionicons name="apps-outline" size={16} color={activeSub === "" ? APP_LIME : APP_TEXT} />
+                <Text style={[styles.sideLabel, activeSub === "" ? styles.sideLabelOn : null]} numberOfLines={1}>
+                  All
+                </Text>
+              </View>
+            </Pressable>
             {subs.map((sub) => (
               <SideItem key={sub.id} sub={sub} active={sub.id === activeSub} onPress={() => setActiveSub(sub.id)} />
             ))}
@@ -234,38 +263,30 @@ export function RentalCategoryScreen() {
           <ScrollView contentContainerStyle={styles.grid} showsVerticalScrollIndicator={false}>
             {loadingLive ? <Text style={styles.emptyLive}>Loading approved listings…</Text> : null}
             {!loadingLive && items.length === 0 ? (
-              <Text style={styles.emptyLive}>
-                No approved listings in this category yet. A listing shows here after admin approves it.
-              </Text>
+              <View style={styles.emptyCard}>
+                <Ionicons name="construct-outline" size={26} color={APP_LIME} />
+                <Text style={styles.emptyTitle}>No equipment listed here yet</Text>
+                <Text style={styles.emptyLive}>
+                  Approved provider listings in this category will appear here automatically.
+                </Text>
+              </View>
             ) : null}
             {rows.map((row) => (
               <View key={row.id} style={styles.gridRow}>
-                <View style={{ width: cardWidth }}>
-                  <RentalCard
-                    item={row.left}
-                    onOpen={() => openItem(row.left, 0)}
-                    onAdd={() => {
-                      if (ownListing(row.left)) return;
-                      if (category) void rememberCartItem(row.left, category.title);
-                      openItem(row.left, 1);
-                    }}
-                  />
-                </View>
-                {row.right ? (
-                  <View style={{ width: cardWidth }}>
+                {row.items.map((cardItem) => (
+                  <View key={cardItem.id} style={{ width: cardWidth }}>
                     <RentalCard
-                      item={row.right}
-                      onOpen={() => {
-                        if (row.right) openItem(row.right, 0);
-                      }}
+                      item={cardItem}
+                      isOwn={ownListing(cardItem)}
+                      onOpen={() => openItem(cardItem, 0)}
                       onAdd={() => {
-                        if (!row.right || ownListing(row.right)) return;
-                        if (category) void rememberCartItem(row.right, category.title);
-                        openItem(row.right, 1);
+                        if (ownListing(cardItem)) return;
+                        if (category) void rememberCartItem(cardItem, category.title);
+                        openItem(cardItem, 1);
                       }}
                     />
                   </View>
-                ) : null}
+                ))}
               </View>
             ))}
           </ScrollView>
@@ -274,6 +295,7 @@ export function RentalCategoryScreen() {
 
       <RentalSheet
         item={selected}
+        isOwn={selected ? ownListing(selected) : false}
         location={location}
         categoryTitle={category?.title ?? ""}
         option={option}
@@ -289,12 +311,12 @@ export function RentalCategoryScreen() {
 
 function SideItem({ sub, active, onPress }: { sub: RentalCatalogSub; active: boolean; onPress: () => void }) {
   return (
-    <Pressable style={styles.sidePress} onPress={onPress}>
+    <Pressable style={styles.sidePress} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }}>
       <View style={[styles.sideCard, active ? styles.sideCardOn : null]}>
+        <Image source={sub.image} style={styles.sideImage} resizeMode="contain" />
         <Text style={[styles.sideLabel, active ? styles.sideLabelOn : null]} numberOfLines={1}>
           {sub.label}
         </Text>
-        <Image source={sub.image} style={styles.sideImage} resizeMode="contain" />
       </View>
     </Pressable>
   );
@@ -302,10 +324,12 @@ function SideItem({ sub, active, onPress }: { sub: RentalCatalogSub; active: boo
 
 function RentalCard({
   item,
+  isOwn = false,
   onOpen,
   onAdd
 }: {
   item: RentalCatalogItem;
+  isOwn?: boolean;
   onOpen: () => void;
   onAdd: () => void;
 }) {
@@ -315,9 +339,15 @@ function RentalCard({
     <Pressable style={styles.card} onPress={onOpen}>
       <View style={styles.media}>
         <Image source={item.image} style={styles.mediaImage} resizeMode={rentalImageFit(item.image)} />
-        <Pressable style={styles.addBtn} onPress={onAdd} accessibilityLabel="Add">
-          <Ionicons name="add" size={22} color={APP_TEXT_ON_LIME} />
-        </Pressable>
+        {isOwn ? (
+          <View style={styles.ownBadge}>
+            <Text style={styles.ownBadgeText}>Your Listing</Text>
+          </View>
+        ) : (
+          <Pressable style={styles.addBtn} onPress={onAdd} accessibilityLabel="Add">
+            <Ionicons name="add" size={22} color={APP_TEXT_ON_LIME} />
+          </Pressable>
+        )}
       </View>
       <View style={styles.ratingRow}>
         {item.rating > 0 ? (
@@ -366,6 +396,7 @@ function RentalCard({
 
 function RentalSheet({
   item,
+  isOwn = false,
   location,
   categoryTitle,
   option,
@@ -376,6 +407,7 @@ function RentalSheet({
   onBook
 }: {
   item: RentalCatalogItem | null;
+  isOwn?: boolean;
   location: string;
   categoryTitle: string;
   option: string;
@@ -397,9 +429,11 @@ function RentalSheet({
               <Pressable style={styles.sheetIconBtn} onPress={onClose} accessibilityLabel="Back">
                 <Ionicons name="chevron-back" size={22} color={APP_TEXT} />
               </Pressable>
-              <Pressable style={styles.sheetIconBtn} onPress={onBook} accessibilityLabel="Book">
-                <Ionicons name="calendar-outline" size={18} color={APP_TEXT} />
-              </Pressable>
+              {!isOwn ? (
+                <Pressable style={styles.sheetIconBtn} onPress={onBook} accessibilityLabel="Book">
+                  <Ionicons name="calendar-outline" size={18} color={APP_TEXT} />
+                </Pressable>
+              ) : null}
             </View>
             <View style={styles.sheetBody}>
               <Text style={styles.sheetTitle}>{item.title}</Text>
@@ -431,7 +465,7 @@ function RentalSheet({
                   </View>
                   {item.price > 0 ? <Text style={styles.unit}>{unitPrice(item)}</Text> : null}
                 </View>
-                {count > 0 ? (
+                {isOwn ? null : count > 0 ? (
                   <View style={styles.stepper}>
                     <Pressable onPress={() => onChangeQty(count - 1)} hitSlop={8}>
                       <Text style={styles.stepGlyph}>−</Text>
@@ -452,12 +486,21 @@ function RentalSheet({
                 <Text style={styles.offerText}>Payment offers</Text>
                 <Text style={styles.offerValue}>{item.discountPct > 0 ? `${rupee(item.mrp - item.price)} OFF` : "Available"}</Text>
               </View>
-              <Pressable style={styles.bookBtn} onPress={onBook}>
-                <Text style={styles.bookText}>View Cart</Text>
-                <Text style={styles.bookCount}>
-                  {Math.max(count, 1)} {Math.max(count, 1) === 1 ? item.unitLabel.toLowerCase() : `${item.unitLabel.toLowerCase()}s`}
-                </Text>
-              </Pressable>
+              {isOwn ? (
+                <View style={styles.ownNotice}>
+                  <Ionicons name="information-circle-outline" size={18} color={APP_LIME} />
+                  <Text style={styles.ownNoticeText}>
+                    This is your own listing. Other farmers can book it from here.
+                  </Text>
+                </View>
+              ) : (
+                <Pressable style={styles.bookBtn} onPress={onBook}>
+                  <Text style={styles.bookText}>View Cart</Text>
+                  <Text style={styles.bookCount}>
+                    {Math.max(count, 1)} {Math.max(count, 1) === 1 ? item.unitLabel.toLowerCase() : `${item.unitLabel.toLowerCase()}s`}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </View>
         ) : null}
@@ -467,43 +510,70 @@ function RentalSheet({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: APP_BLACK },
-  header: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  screen: { flex: 1, backgroundColor: "#121412" },
+  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10 },
   backIcon: { width: 28, height: 28 },
-  headerTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "700", flex: 1 },
+  headerTitle: { color: APP_TEXT, fontSize: 18, fontWeight: "800", flex: 1 },
   allList: { padding: 16, paddingBottom: 32 },
   allRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    backgroundColor: APP_SURFACE,
-    borderRadius: 14,
-    padding: 10,
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    borderRadius: 16,
+    padding: 12,
     marginBottom: 10
   },
-  allImage: { width: 64, height: 64, borderRadius: 10, backgroundColor: "#173024" },
+  allImage: { width: 64, height: 64, borderRadius: 12, backgroundColor: "#15251a" },
   allText: { flex: 1 },
   allTitle: { color: APP_TEXT, fontSize: 15, fontWeight: "800" },
   allBlurb: { color: APP_TEXT_MUTED, fontSize: 12, lineHeight: 17, marginTop: 2 },
-  body: { flex: 1, flexDirection: "row" },
-  sidebar: { width: SIDEBAR_W, paddingLeft: 16, paddingTop: 8 },
-  sidePress: { width: SIDE_CARD_W, marginBottom: 10 },
-  sideCard: { width: SIDE_CARD_W, alignItems: "center", paddingTop: 6, paddingHorizontal: 4, minHeight: 72 },
-  sideCardOn: {
-    height: SIDE_CARD_H,
-    backgroundColor: TILE_BG,
-    borderRadius: 8,
-    borderBottomWidth: 4,
-    borderBottomColor: "#C9FF35B2"
+  body: { flex: 1 },
+  subBar: { flexGrow: 0, marginBottom: 8 },
+  subBarContent: { paddingHorizontal: 16, gap: 8, paddingVertical: 4 },
+  sidePress: {},
+  sideCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 8
   },
-  sideLabel: { color: APP_TEXT, fontSize: 11, fontWeight: "700", textAlign: "center" },
-  sideLabelOn: { color: APP_LIME },
-  sideImage: { width: 58, height: 46, marginTop: 4 },
-  grid: { paddingHorizontal: 8, paddingBottom: 28 },
-  emptyLive: { color: APP_TEXT_MUTED, fontSize: 13, lineHeight: 18, padding: 16 },
-  gridRow: { flexDirection: "row", justifyContent: "space-between", gap: 8, marginBottom: 8 },
-  card: { backgroundColor: TILE_BG, borderRadius: 12, padding: 8 },
-  media: { height: 110, borderRadius: 10, overflow: "hidden", marginBottom: 8, backgroundColor: "#173024" },
+  sideCardOn: {
+    backgroundColor: "rgba(201, 255, 53, 0.14)",
+    borderColor: APP_LIME
+  },
+  sideLabel: { color: APP_TEXT, fontSize: 13, fontWeight: "700" },
+  sideLabelOn: { color: APP_LIME, fontWeight: "800" },
+  sideImage: { width: 26, height: 22 },
+  grid: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 28 },
+  emptyCard: {
+    marginTop: 12,
+    borderRadius: 18,
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    padding: 22,
+    alignItems: "center",
+    gap: 8
+  },
+  emptyTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "800", textAlign: "center" },
+  emptyLive: { color: APP_TEXT_MUTED, fontSize: 13, lineHeight: 18, textAlign: "center" },
+  gridRow: { flexDirection: "row", gap: 10, marginBottom: 10 },
+  card: {
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    borderRadius: 16,
+    padding: 10
+  },
+  media: { height: 124, borderRadius: 12, overflow: "hidden", marginBottom: 8, backgroundColor: "#15251a" },
   mediaImage: { width: "100%", height: "100%" },
   addBtn: {
     position: "absolute",
@@ -515,6 +585,41 @@ const styles = StyleSheet.create({
     backgroundColor: APP_LIME,
     alignItems: "center",
     justifyContent: "center"
+  },
+  ownBadge: {
+    position: "absolute",
+    right: 6,
+    bottom: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(18, 20, 18, 0.88)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.45)",
+    paddingHorizontal: 8,
+    paddingVertical: 4
+  },
+  ownBadgeText: {
+    color: APP_LIME,
+    fontSize: 10,
+    fontWeight: "800"
+  },
+  ownNotice: {
+    marginTop: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "rgba(201, 255, 53, 0.1)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.3)",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10
+  },
+  ownNoticeText: {
+    flex: 1,
+    color: APP_TEXT,
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 18
   },
   ratingRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   ratingText: { color: APP_TEXT, fontSize: 10, fontWeight: "700" },
