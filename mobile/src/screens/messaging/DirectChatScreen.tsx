@@ -61,7 +61,7 @@ import { publishActiveStories } from "../../navigation/storyActivityBridge";
 import { subscribePostDeleted } from "../../navigation/postDeletedBridge";
 import { presentIncomingCallFromPush } from "../../push/GlobalIncomingCallHost";
 import { setLocalCallSession } from "../../push/localCallSession";
-import { dismissIncomingCallRinging } from "../../push/incomingCallSignal";
+import { handleCalleeRingCancelledMessage } from "../../push/incomingCallSignal";
 import {
   hydrateLiveShareFromFeed,
   isJoinableLiveShare,
@@ -108,17 +108,19 @@ import {
   type DmMediaItem
 } from "./dmMessageFormats";
 
-const BG = "#262626";
+const BG = "#121412";
+const HEADER_BG = "#161916";
 const TEXT = "#f8fafc";
-const MUTED = "#97a0a8";
-const BORDER = "#303842";
+const MUTED = "#98a39d";
+const BORDER = "rgba(255,255,255,0.08)";
 const YELLOW = APP_LIME;
-const BUBBLE_PEER = "#3a3f46";
-const COMPOSER_BG = "#303132";
+const BUBBLE_SELF = "#1B3321";
+const BUBBLE_PEER = "#1D211D";
+const COMPOSER_BG = "#1B1F1B";
 const COMPOSER_HEIGHT = 59;
 const COMPOSER_PADDING = 12;
-const COMPOSER_GAP = 12;
-const COMPOSER_RADIUS = 8;
+const COMPOSER_GAP = 10;
+const COMPOSER_RADIUS = 24;
 const COMPOSER_INPUT_MIN_HEIGHT = COMPOSER_HEIGHT - COMPOSER_PADDING * 2;
 const COMPOSER_LINE_HEIGHT = 20;
 const COMPOSER_INPUT_MAX_HEIGHT = 120;
@@ -976,9 +978,7 @@ export function DirectChatScreen() {
       if (peerEndsOutgoingCall(payload.message)) {
         endCallForPeerSignal();
       } else if (isCalleeRingCancelledSignal(payload.message.body)) {
-        void dismissIncomingCallRinging({
-          callerId: Number(payload.message.senderId)
-        });
+        void handleCalleeRingCancelledMessage(payload.message);
       }
       setMessages((prev) => {
         const existingIdx = prev.findIndex((item) => Number(item.id) === Number(payload.message.id));
@@ -2370,8 +2370,8 @@ export function DirectChatScreen() {
                   />
                 </ComposerPasteBoundary>
                 {hasComposerContent ? (
-                  <Pressable style={styles.inputTrailingBtn} onPress={send} disabled={attachBusy}>
-                    <Ionicons name="send" size={20} color={YELLOW} />
+                  <Pressable style={styles.sendBtnCircle} onPress={send} disabled={attachBusy}>
+                    <Ionicons name="send" size={16} color="#121412" />
                   </Pressable>
                 ) : (
                   <View style={styles.inputTrailing}>
@@ -2588,14 +2588,23 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 8,
-    paddingBottom: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: BORDER,
-    backgroundColor: BG,
+    backgroundColor: HEADER_BG,
     gap: 10
   },
-  headerBack: { width: 28, alignItems: "flex-start" },
+  headerBack: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: BORDER,
+    alignItems: "center",
+    justifyContent: "center"
+  },
   headerProfileTap: {
     flex: 1,
     minWidth: 0,
@@ -2610,17 +2619,33 @@ const styles = StyleSheet.create({
     borderRadius: 20
   },
   headerTitle: { fontSize: 16, fontWeight: "800", color: TEXT },
-  headerHandle: { marginTop: 2, fontSize: 13, fontWeight: "500", color: MUTED },
-  headerActive: { marginTop: 2, fontSize: 13, fontWeight: "600", color: APP_LIME },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 10 },
-  headerAction: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
+  headerHandle: { marginTop: 2, fontSize: 12, fontWeight: "500", color: MUTED },
+  headerActive: { marginTop: 2, fontSize: 12, fontWeight: "700", color: APP_LIME },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 8 },
+  headerAction: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: BORDER,
+    alignItems: "center",
+    justifyContent: "center"
+  },
   dateSeparatorWrap: { alignItems: "center", marginVertical: 14 },
   dateSeparatorText: {
     fontSize: 11,
     fontWeight: "700",
     letterSpacing: 0.4,
     color: MUTED,
-    textTransform: "uppercase"
+    textTransform: "uppercase",
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: BORDER,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: "hidden"
   },
   listContent: { paddingHorizontal: 12, paddingVertical: 16, flexGrow: 1 },
   olderLoader: { paddingVertical: 12, alignItems: "center" },
@@ -2630,9 +2655,19 @@ const styles = StyleSheet.create({
   bubbleWrap: { maxWidth: "78%" },
   bubbleWrapSelf: { alignSelf: "flex-end" },
   bubbleWrapPeer: { alignSelf: "flex-start" },
-  bubble: { borderRadius: 22, paddingHorizontal: 14, paddingVertical: 10 },
-  bubbleSelf: { backgroundColor: "#3a3f46" },
-  bubblePeer: { backgroundColor: BUBBLE_PEER },
+  bubble: { borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
+  bubbleSelf: {
+    backgroundColor: BUBBLE_SELF,
+    borderBottomRightRadius: 6,
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.26)"
+  },
+  bubblePeer: {
+    backgroundColor: BUBBLE_PEER,
+    borderBottomLeftRadius: 6,
+    borderWidth: 1,
+    borderColor: BORDER
+  },
   reelBubbleWrap: { maxWidth: "84%" },
   reelBubbleWrapSelf: { alignItems: "flex-end" },
   reelBubbleWrapPeer: { alignItems: "flex-start" },
@@ -2721,14 +2756,14 @@ const styles = StyleSheet.create({
   threadEmptyBold: { fontWeight: "800", color: TEXT },
   composerKeyboardWrap: {
     width: "100%",
-    backgroundColor: BG,
+    backgroundColor: HEADER_BG,
     zIndex: 2,
     elevation: 8
   },
   composerWrap: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingTop: 10,
-    backgroundColor: BG,
+    backgroundColor: HEADER_BG,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: BORDER
   },
@@ -2775,16 +2810,20 @@ const styles = StyleSheet.create({
   },
   replyComposerBanner: {
     width: "100%",
-    maxWidth: 398,
+    maxWidth: 460,
     alignSelf: "center",
     marginBottom: 8,
     paddingVertical: 10,
-    paddingHorizontal: 4,
+    paddingHorizontal: 12,
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: BORDER
+    borderRadius: 14,
+    backgroundColor: "#1B1F1B",
+    borderLeftWidth: 3,
+    borderLeftColor: APP_LIME,
+    borderWidth: 1,
+    borderColor: BORDER
   },
   replyComposerMeta: { flex: 1, minWidth: 0 },
   replyComposerLabel: { color: MUTED, fontSize: 12, fontWeight: "600" },
@@ -2878,12 +2917,14 @@ const styles = StyleSheet.create({
   reactionEmoji: { fontSize: 15 },
   composerBar: {
     width: "100%",
-    maxWidth: 398,
+    maxWidth: 460,
     alignSelf: "center",
     minHeight: COMPOSER_HEIGHT,
     borderRadius: COMPOSER_RADIUS,
     padding: COMPOSER_PADDING,
     backgroundColor: COMPOSER_BG,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
     flexDirection: "column",
     justifyContent: "center",
     gap: 10
@@ -2940,6 +2981,10 @@ const styles = StyleSheet.create({
   cameraBtn: {
     width: CAMERA_ICON_SIZE,
     height: CAMERA_ICON_SIZE,
+    borderRadius: CAMERA_ICON_SIZE / 2,
+    backgroundColor: "rgba(201, 255, 53, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.3)",
     alignItems: "center",
     justifyContent: "center"
   },
@@ -2966,6 +3011,18 @@ const styles = StyleSheet.create({
     height: COMPOSER_ICON,
     alignItems: "center",
     justifyContent: "center"
+  },
+  sendBtnCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: APP_LIME,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: APP_LIME,
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 }
   },
   recordingRow: {
     flex: 1,

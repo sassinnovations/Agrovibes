@@ -2,15 +2,17 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import React, { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../auth/AuthContext";
 import { LocationMapPicker } from "../../components/LocationMapPicker";
+import { useLanguage } from "../../localization/LanguageContext";
 import type { RootStackParamList } from "../../navigation/rootStackTypes";
 import { useAndroidNestedStackBack } from "../../navigation/useAndroidScreenBack";
 import { fetchPayUStatus, fetchRentalListings, startPayUCheckout } from "../../services/api";
 import { addCustomerBooking } from "../../services/providerWorkflow";
+import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../theme/appColors";
 import { saveCustomerRentalBooking, uploadCustomerBookings } from "./customerRentalBookings";
 import { BookingDateField } from "./BookingDateField";
 import { portalCategoryForListing } from "./rentalCategories";
@@ -51,6 +53,7 @@ export function RentalCartScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, "RentalCart">>();
   const { user, token } = useAuth();
+  const { t } = useLanguage();
   const initialPlace =
     route.params?.location && route.params.location !== "Add location"
       ? route.params.location
@@ -199,9 +202,9 @@ export function RentalCartScreen() {
     <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <Pressable style={styles.roundBtn} onPress={() => navigation.goBack()} accessibilityLabel="Back">
-          <Ionicons name="chevron-back" size={20} color="#1a1a1a" />
+          <Ionicons name="chevron-back" size={20} color={APP_TEXT} />
         </Pressable>
-        <Text style={styles.headerTitle}>My Cart</Text>
+        <Text style={styles.headerTitle}>{t("rentalsCartTitle")}</Text>
         <Pressable
           style={styles.roundBtn}
           onPress={() => {
@@ -212,13 +215,24 @@ export function RentalCartScreen() {
           }}
           accessibilityLabel="Clear all cart items"
         >
-          <Ionicons name="trash-outline" size={18} color="#1a1a1a" />
+          <Ionicons name="trash-outline" size={18} color={APP_TEXT} />
         </Pressable>
       </View>
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         {done ? <Text style={styles.done}>Booking created for {date} at {time}.</Text> : null}
-        {lines.length === 0 && !done ? <Text style={styles.empty}>Your cart is empty.</Text> : null}
+        {lines.length === 0 && !done ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIconWell}>
+              <Ionicons name="cart-outline" size={28} color={APP_LIME} />
+            </View>
+            <Text style={styles.emptyTitle}>{t("rentalsCartEmptyTitle")}</Text>
+            <Text style={styles.empty}>{t("rentalsCartEmptySub")}</Text>
+            <Pressable style={styles.browseBtn} onPress={() => navigation.goBack()}>
+              <Text style={styles.browseBtnText}>{t("rentalsCartBrowseBtn")}</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {lines.map((line) => {
           const uploaded = String(line.imageUrl || "").trim();
           const catalog = catalogItemById(line.listingId);
@@ -260,7 +274,7 @@ export function RentalCartScreen() {
                 }}
                 accessibilityLabel={`Remove ${line.title}`}
               >
-                <Ionicons name="trash-outline" size={16} color="#1a1a1a" />
+                <Ionicons name="trash-outline" size={16} color={APP_TEXT} />
               </Pressable>
             </View>
           );
@@ -270,12 +284,12 @@ export function RentalCartScreen() {
           <>
             <View style={styles.split}>
               <View style={styles.splitCell}>
-                <BookingDateField plain label="Date" value={date} onChange={setDate} />
+                <BookingDateField plain dark label="Date" value={date} onChange={setDate} />
               </View>
               <View style={styles.splitRule} />
               <Pressable style={styles.splitCell} onPress={() => setTimeOpen(true)} accessibilityRole="button">
-                <Ionicons name="time-outline" size={18} color="#6b7280" />
-                <View>
+                <Ionicons name="time-outline" size={18} color={APP_LIME} />
+                <View style={{ marginLeft: 8 }}>
                   <Text style={styles.fieldLabel}>Time</Text>
                   <Text style={[styles.fieldValue, time ? null : styles.fieldPlaceholder]}>{time || "Select"}</Text>
                 </View>
@@ -283,7 +297,7 @@ export function RentalCartScreen() {
             </View>
 
             <Pressable style={styles.location} onPress={() => setMapOpen(true)} accessibilityRole="button">
-              <Ionicons name="location-outline" size={18} color="#6b7280" />
+              <Ionicons name="location-outline" size={18} color={APP_LIME} />
               <View style={styles.locationCopy}>
                 <Text style={styles.fieldLabel}>Location</Text>
                 <Text style={[styles.fieldValue, place ? null : styles.fieldPlaceholder]}>{place || "Select"}</Text>
@@ -408,16 +422,39 @@ export function RentalCartScreen() {
             <Text style={styles.payuCloseText}>Close</Text>
           </Pressable>
           {payuUrl ? (
-            <WebView
-              source={{ uri: payuUrl }}
-              onNavigationStateChange={(nav) => {
-                const url = String(nav.url || "");
-                if (!payuTxn || !url.includes("payu=")) return;
-                setPayuUrl("");
-                if (url.includes("payu=success")) void finishPaidBooking(payuTxn);
-                else setError("PayU did not complete the payment. Your cart is still here.");
-              }}
-            />
+            Platform.OS === "web" ? (
+              <View style={styles.payuWebCard}>
+                <Ionicons name="shield-checkmark" size={34} color={APP_LIME} />
+                <Text style={styles.payuWebTitle}>PayU Checkout Ready</Text>
+                <Text style={styles.payuWebSub}>
+                  Complete your payment in the secure PayU window, then tap Verify Payment below.
+                </Text>
+                <Pressable style={styles.createBtn} onPress={() => void Linking.openURL(payuUrl)}>
+                  <Text style={styles.createText}>Open PayU Checkout</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.payuVerifyBtn}
+                  onPress={() => {
+                    if (!payuTxn) return;
+                    setPayuUrl("");
+                    void finishPaidBooking(payuTxn);
+                  }}
+                >
+                  <Text style={styles.payuVerifyText}>Verify & Complete Booking</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <WebView
+                source={{ uri: payuUrl }}
+                onNavigationStateChange={(nav) => {
+                  const url = String(nav.url || "");
+                  if (!payuTxn || !url.includes("payu=")) return;
+                  setPayuUrl("");
+                  if (url.includes("payu=success")) void finishPaidBooking(payuTxn);
+                  else setError("PayU did not complete the payment. Your cart is still here.");
+                }}
+              />
+            )
           ) : null}
         </SafeAreaView>
       </Modal>
@@ -441,85 +478,118 @@ export function RentalCartScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#ffffff" },
-  payuScreen: { flex: 1, backgroundColor: "#ffffff" },
+  screen: { flex: 1, backgroundColor: "#121412" },
+  payuScreen: { flex: 1, backgroundColor: "#121412" },
   payuClose: { paddingHorizontal: 16, paddingVertical: 10 },
-  payuCloseText: { color: GREEN, fontSize: 16, fontWeight: "800" },
+  payuCloseText: { color: APP_LIME, fontSize: 16, fontWeight: "800" },
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingVertical: 8
+    paddingVertical: 10
   },
   roundBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "#f3f4f6",
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
     alignItems: "center",
     justifyContent: "center"
   },
-  headerTitle: { color: "#1a1a1a", fontSize: 18, fontWeight: "800" },
-  body: { padding: 16, paddingBottom: 24 },
-  empty: { color: "#6b7280", fontSize: 15, marginTop: 24 },
-  done: { color: GREEN, fontSize: 15, fontWeight: "700", marginBottom: 12 },
+  headerTitle: { color: APP_TEXT, fontSize: 18, fontWeight: "800" },
+  body: { padding: 16, paddingBottom: 28 },
+  emptyCard: {
+    marginTop: 24,
+    borderRadius: 20,
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    padding: 24,
+    alignItems: "center"
+  },
+  emptyIconWell: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: "rgba(201, 255, 53, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14
+  },
+  emptyTitle: { color: APP_TEXT, fontSize: 18, fontWeight: "800", textAlign: "center" },
+  empty: { color: APP_TEXT_MUTED, fontSize: 13, marginTop: 6, textAlign: "center", lineHeight: 19 },
+  browseBtn: {
+    marginTop: 18,
+    backgroundColor: APP_LIME,
+    borderRadius: 999,
+    paddingHorizontal: 22,
+    paddingVertical: 11
+  },
+  browseBtnText: { color: APP_TEXT_ON_LIME, fontSize: 14, fontWeight: "800" },
+  done: { color: APP_LIME, fontSize: 15, fontWeight: "700", marginBottom: 12 },
   itemCard: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    backgroundColor: "#fff",
+    backgroundColor: "#1B1F1B",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#ededed",
+    borderColor: "rgba(255,255,255,0.08)",
     padding: 14,
     marginBottom: 12
   },
   itemCopy: { flex: 1 },
-  itemTitle: { color: "#1a1a1a", fontSize: 16, fontWeight: "800" },
-  itemPrice: { color: GREEN, fontSize: 16, fontWeight: "800", marginTop: 6 },
+  itemTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "800" },
+  itemPrice: { color: APP_LIME, fontSize: 16, fontWeight: "800", marginTop: 6 },
   qtyRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
   qtyBtn: {
     width: 32,
     height: 32,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#d7d7d7",
+    borderColor: "rgba(255,255,255,0.14)",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#fff"
+    backgroundColor: "#252925"
   },
-  qtyBtnText: { color: "#1a1a1a", fontSize: 18, fontWeight: "800" },
-  qtyValue: { minWidth: 20, textAlign: "center", color: "#1a1a1a", fontWeight: "800" },
-  photo: { width: 72, height: 72, borderRadius: 12, backgroundColor: "#f3f4f6" },
+  qtyBtnText: { color: APP_TEXT, fontSize: 18, fontWeight: "800" },
+  qtyValue: { minWidth: 20, textAlign: "center", color: APP_TEXT, fontWeight: "800" },
+  photo: { width: 72, height: 72, borderRadius: 12, backgroundColor: "#15251a" },
   split: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#f6f7f8",
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
     borderRadius: 14,
     marginBottom: 10
   },
   splitCell: { flex: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingVertical: 12 },
-  splitRule: { width: 1, alignSelf: "stretch", backgroundColor: "#e5e7eb", marginVertical: 10 },
-  fieldLabel: { color: "#6b7280", fontSize: 12, fontWeight: "600" },
-  fieldValue: { color: "#1a1a1a", fontSize: 14, fontWeight: "700", marginTop: 2 },
-  fieldPlaceholder: { color: "#9ca3af", fontWeight: "600" },
+  splitRule: { width: 1, alignSelf: "stretch", backgroundColor: "rgba(255,255,255,0.1)", marginVertical: 10 },
+  fieldLabel: { color: APP_TEXT_MUTED, fontSize: 12, fontWeight: "600" },
+  fieldValue: { color: APP_TEXT, fontSize: 14, fontWeight: "700", marginTop: 2 },
+  fieldPlaceholder: { color: APP_TEXT_MUTED, fontWeight: "600" },
   location: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 10,
-    backgroundColor: "#f6f7f8",
+    backgroundColor: "#1B1F1B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 12,
     marginBottom: 18
   },
   locationCopy: { flex: 1 },
-  billTitle: { color: "#1a1a1a", fontSize: 16, fontWeight: "800", marginBottom: 10 },
+  billTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "800", marginBottom: 10 },
   receipt: {
-    backgroundColor: "#fff",
+    backgroundColor: "#1B1F1B",
     borderWidth: 1,
-    borderColor: "#ededed",
+    borderColor: "rgba(255,255,255,0.08)",
     borderBottomWidth: 0,
     borderTopLeftRadius: 14,
     borderTopRightRadius: 14,
@@ -528,64 +598,66 @@ const styles = StyleSheet.create({
     overflow: "hidden"
   },
   billRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, marginBottom: 10 },
-  billName: { color: "#4b5563", fontSize: 14, flex: 1 },
-  billAmount: { color: "#1a1a1a", fontSize: 14, fontWeight: "600" },
-  receiptRule: { height: 1, backgroundColor: "#ececec", marginBottom: 10 },
-  totalLabel: { color: "#1a1a1a", fontSize: 15, fontWeight: "800" },
-  totalValue: { color: GREEN, fontSize: 15, fontWeight: "800" },
+  billName: { color: APP_TEXT_MUTED, fontSize: 14, flex: 1 },
+  billAmount: { color: APP_TEXT, fontSize: 14, fontWeight: "600" },
+  receiptRule: { height: 1, backgroundColor: "rgba(255,255,255,0.1)", marginBottom: 10 },
+  totalLabel: { color: APP_TEXT, fontSize: 15, fontWeight: "800" },
+  totalValue: { color: APP_LIME, fontSize: 15, fontWeight: "800" },
   zigzag: { flexDirection: "row", marginHorizontal: -14, marginTop: 4 },
   zag: {
     width: 16,
     height: 16,
-    backgroundColor: "#fff",
+    backgroundColor: "#1B1F1B",
     borderRightWidth: 1,
     borderBottomWidth: 1,
-    borderColor: "#ededed",
+    borderColor: "rgba(255,255,255,0.08)",
     transform: [{ rotate: "45deg" }],
     marginTop: -8,
     marginHorizontal: 2
   },
-  payTitle: { color: "#1a1a1a", fontSize: 18, fontWeight: "800", marginTop: 8 },
-  paySub: { color: "#6b7280", fontSize: 13, marginTop: 4, marginBottom: 12 },
+  payTitle: { color: APP_TEXT, fontSize: 18, fontWeight: "800", marginTop: 14 },
+  paySub: { color: APP_TEXT_MUTED, fontSize: 13, marginTop: 4, marginBottom: 12 },
   emailInput: {
     marginTop: 8,
     marginBottom: 8,
+    backgroundColor: "#1B1F1B",
     borderWidth: 1,
-    borderColor: "#e6e6e6",
+    borderColor: "rgba(255,255,255,0.12)",
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    color: "#1a1a1a",
+    color: APP_TEXT,
     fontSize: 15
   },
   payOption: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+    backgroundColor: "#1B1F1B",
     borderWidth: 1,
-    borderColor: "#e6e6e6",
+    borderColor: "rgba(255,255,255,0.1)",
     borderRadius: 16,
     padding: 12,
     marginBottom: 10
   },
-  payOptionOn: { borderColor: GREEN },
+  payOptionOn: { borderColor: APP_LIME, backgroundColor: "rgba(201, 255, 53, 0.08)" },
   payMarks: { width: 72, flexDirection: "row", flexWrap: "wrap", gap: 4 },
   payMark: {
-    backgroundColor: "#f3f4f6",
-    color: "#374151",
+    backgroundColor: "#252925",
+    color: APP_TEXT,
     fontSize: 9,
     fontWeight: "800",
-    paddingHorizontal: 4,
+    paddingHorizontal: 5,
     paddingVertical: 2,
     borderRadius: 6,
     overflow: "hidden"
   },
   payCopy: { flex: 1 },
-  payName: { color: "#1a1a1a", fontSize: 15, fontWeight: "800" },
-  payHint: { color: "#6b7280", fontSize: 12, marginTop: 2 },
+  payName: { color: APP_TEXT, fontSize: 15, fontWeight: "800" },
+  payHint: { color: APP_TEXT_MUTED, fontSize: 12, marginTop: 2 },
   payPopular: {
-    backgroundColor: "#e8f6ee",
-    color: GREEN,
+    backgroundColor: "rgba(201, 255, 53, 0.16)",
+    color: APP_LIME,
     fontSize: 12,
     fontWeight: "700",
     paddingHorizontal: 8,
@@ -593,29 +665,51 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     overflow: "hidden"
   },
-  payRadio: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: "#d1d5db" },
-  payRadioOn: { borderColor: GREEN, backgroundColor: GREEN },
-  disclaimer: { color: RED, fontSize: 13, lineHeight: 18, marginTop: 16 },
+  payRadio: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: "#6b7280" },
+  payRadioOn: { borderColor: APP_LIME, backgroundColor: APP_LIME },
+  disclaimer: { color: "#fca5a5", fontSize: 13, lineHeight: 18, marginTop: 16 },
   disclaimerStar: { fontWeight: "800" },
-  error: { color: RED, marginTop: 8, fontSize: 13 },
-  footer: { backgroundColor: "#f8f1ea", paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },
+  error: { color: "#fca5a5", marginTop: 8, fontSize: 13 },
+  footer: {
+    backgroundColor: "#181B18",
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255,255,255,0.08)",
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 10
+  },
   subRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 10 },
-  subLabel: { color: "#1a1a1a", fontSize: 15, fontWeight: "700" },
-  subValue: { color: GREEN, fontSize: 16, fontWeight: "800" },
+  subLabel: { color: APP_TEXT, fontSize: 15, fontWeight: "700" },
+  subValue: { color: APP_LIME, fontSize: 16, fontWeight: "800" },
   createBtn: {
-    borderWidth: 1,
-    borderColor: "#d7d7d7",
-    backgroundColor: "#fff",
-    borderRadius: 14,
+    backgroundColor: APP_LIME,
+    borderRadius: 999,
     minHeight: 48,
     alignItems: "center",
     justifyContent: "center"
   },
-  createText: { color: "#1a1a1a", fontSize: 16, fontWeight: "700" },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "flex-end" },
-  timeSheet: { backgroundColor: "#fff", borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 16, paddingBottom: 28 },
-  timeTitle: { color: "#1a1a1a", fontSize: 16, fontWeight: "800", marginBottom: 8 },
+  createText: { color: APP_TEXT_ON_LIME, fontSize: 15, fontWeight: "800" },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
+  timeSheet: { backgroundColor: "#1c1f1c", borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 16, paddingBottom: 28 },
+  timeTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "800", marginBottom: 8 },
   timeRow: { paddingVertical: 10 },
-  timeText: { color: "#1a1a1a", fontSize: 15 },
-  timeOn: { color: GREEN, fontWeight: "800" }
+  timeText: { color: APP_TEXT, fontSize: 15 },
+  timeOn: { color: APP_LIME, fontWeight: "800" },
+  payuWebCard: {
+    flex: 1,
+    justifyContent: "center",
+    padding: 24,
+    gap: 14
+  },
+  payuWebTitle: { color: APP_TEXT, fontSize: 20, fontWeight: "800", textAlign: "center" },
+  payuWebSub: { color: APP_TEXT_MUTED, fontSize: 14, lineHeight: 20, textAlign: "center", marginBottom: 6 },
+  payuVerifyBtn: {
+    borderRadius: 999,
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: APP_LIME,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  payuVerifyText: { color: APP_LIME, fontSize: 14, fontWeight: "800" }
 });

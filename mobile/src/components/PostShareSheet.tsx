@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import React from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
@@ -20,6 +21,7 @@ import { useLanguage } from "../localization/LanguageContext";
 import {
   fetchMessageThreads,
   fetchSocialNetwork,
+  fetchUsers,
   sendDirectMessage,
   type HomePost
 } from "../services/api";
@@ -85,6 +87,7 @@ export function PostShareSheet({ visible, post, onClose, onAddToStory, following
   const [sendingSelected, setSendingSelected] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<Set<number>>(() => new Set());
   const [recipients, setRecipients] = React.useState<SharePeer[]>([]);
+  const [loadingRecipients, setLoadingRecipients] = React.useState(false);
 
   const gridItemWidth = React.useMemo(() => {
     const inner = windowWidth - SHEET_HORIZONTAL_PAD * 2;
@@ -96,10 +99,12 @@ export function PostShareSheet({ visible, post, onClose, onAddToStory, following
       if (!visible) {
         setSearch("");
         setSelectedIds(new Set());
+        setLoadingRecipients(false);
       }
       return;
     }
     let cancelled = false;
+    setLoadingRecipients(true);
     void (async () => {
       const seen = new Set<number>();
       const rows: SharePeer[] = [];
@@ -120,48 +125,63 @@ export function PostShareSheet({ visible, post, onClose, onAddToStory, following
         });
       };
 
-      // Prefer network/thread rows (with avatars). Seed followingPeers only as fallback names.
-      try {
-        const network = await fetchSocialNetwork(token, Number(user.id));
-        if (cancelled) return;
-        for (const person of network.following || []) {
-          const raw = String(person.key || "").trim();
-          const uid = /^\d+$/.test(raw) ? Number(raw) : NaN;
-          const name = String(person.name || "").trim();
-          if (!Number.isFinite(uid) || !name) continue;
-          add({
-            id: uid,
-            name,
-            avatarUrl: typeof person.avatarUrl === "string" ? person.avatarUrl : null
-          });
-        }
-      } catch {
-        // no-op
-      }
+      const [netRes, threadsRes] = await Promise.allSettled([
+        fetchSocialNetwork(token, Number(user.id)),
+        fetchMessageThreads(token)
+      ]);
+      if (cancelled) return;
 
-      try {
-        const threads = await fetchMessageThreads(token);
-        if (cancelled) return;
-        for (const thread of threads.threads || []) {
+      if (threadsRes.status === "fulfilled") {
+        for (const thread of threadsRes.value.threads || []) {
           const uid = Number(thread.peerUserId);
           const name = String(thread.peerName || "").trim();
-          if (!Number.isFinite(uid) || !name) continue;
+          if (!Number.isFinite(uid) || uid <= 0 || !name) continue;
           add({
             id: uid,
             name,
             avatarUrl: thread.peerAvatarUrl || null
           });
         }
-      } catch {
-        // no-op
+      }
+
+      if (netRes.status === "fulfilled") {
+        const people = [...(netRes.value.following || []), ...(netRes.value.followers || [])];
+        for (const person of people) {
+          const raw = String(person.key || "").trim();
+          const match = raw.match(/^(?:id:)?(\d+)$/i);
+          const uid = match ? Number(match[1]) : NaN;
+          const name = String(person.name || "").trim();
+          if (!Number.isFinite(uid) || uid <= 0 || !name) continue;
+          add({
+            id: uid,
+            name,
+            avatarUrl: typeof person.avatarUrl === "string" ? person.avatarUrl : null
+          });
+        }
       }
 
       for (const peer of followingPeers || []) {
         add(peer);
       }
 
+      if (rows.length === 0) {
+        try {
+          const usersRes = await fetchUsers(token, { limit: 30 });
+          if (cancelled) return;
+          for (const u of usersRes.users || []) {
+            const uid = Number(u.id);
+            const name = String(u.fullName || u.username || "").trim();
+            if (!Number.isFinite(uid) || uid <= 0 || !name) continue;
+            add({ id: uid, name, avatarUrl: u.avatarUrl || null });
+          }
+        } catch {
+          // no-op
+        }
+      }
+
       if (!cancelled) {
         setRecipients(rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })));
+        setLoadingRecipients(false);
       }
     })();
     return () => {
@@ -383,7 +403,11 @@ export function PostShareSheet({ visible, post, onClose, onAddToStory, following
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {filteredRecipients.length ? (
+            {loadingRecipients && !filteredRecipients.length ? (
+              <View style={{ paddingVertical: 28, alignItems: "center" }}>
+                <ActivityIndicator size="small" color={APP_LIME} />
+              </View>
+            ) : filteredRecipients.length ? (
               <View style={styles.peopleGrid}>
                 {filteredRecipients.map((recipient) => {
                   const selected = selectedIds.has(recipient.id);

@@ -52,21 +52,23 @@ export function AppTopBar() {
 
 const styles = StyleSheet.create({
   topBar: {
-    backgroundColor: APP_DARK_BG
+    backgroundColor: "#161916",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255,255,255,0.08)"
   },
   topBarContent: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-start",
-    minHeight: 44,
-    paddingHorizontal: 10,
-    paddingBottom: 4
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingBottom: 6
   },
   topBarContentCompact: {
-    minHeight: 40,
-    paddingBottom: 2
+    minHeight: 42,
+    paddingBottom: 4
   },
-  logoImage: { width: 132, height: 28, maxWidth: "46%" },
+  logoImage: { width: 128, height: 26, maxWidth: "44%" },
   actions: {
     marginLeft: "auto",
     flexDirection: "row",
@@ -74,19 +76,23 @@ const styles = StyleSheet.create({
     gap: 8
   },
   iconBadge: {
-    width: 28,
-    height: 28,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#212621",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
     alignItems: "center",
     justifyContent: "center"
   },
   notificationIcon: {
-    width: 34,
-    height: 34
+    width: 22,
+    height: 22
   },
   badge: {
     position: "absolute",
-    right: -6,
-    top: -5,
+    right: -4,
+    top: -4,
     backgroundColor: APP_LIME,
     alignItems: "center",
     justifyContent: "center"

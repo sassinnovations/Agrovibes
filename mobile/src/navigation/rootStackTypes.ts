@@ -2,9 +2,16 @@ import type { NavigatorScreenParams } from "@react-navigation/native";
 import type { MarketStackParamList } from "./MarketStackNavigator";
 import type { LearnStackParamList } from "./LearnStackNavigator";
 
+export type ProviderRentalTabParams = {
+  initialTab?: "inventory" | "bookings" | "payments" | "reports";
+  bookingStatus?: "All" | "Pending" | "Confirmed" | "Completed" | "Cancelled";
+  focusBookingTitle?: string;
+  navNonce?: number;
+};
+
 export type MainTabParamList = {
   Home: undefined;
-  Search: undefined;
+  Search: { focusBookings?: boolean; focusTitle?: string; navNonce?: number } | undefined;
   Market: NavigatorScreenParams<MarketStackParamList>;
   Learn: NavigatorScreenParams<LearnStackParamList>;
   Services: undefined;
@@ -32,7 +39,12 @@ export type RootStackParamList = {
   ExpertVerification: undefined;
   SecurityVerification: undefined;
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
-  ProviderMain: { screen?: "Overview" | "Rental" | "Listing" | "Services" | "Profile" } | undefined;
+  ProviderMain:
+    | {
+        screen?: "Overview" | "Rental" | "Listing" | "Services" | "Profile";
+        params?: ProviderRentalTabParams;
+      }
+    | undefined;
   ProviderNewListing: undefined;
   ProviderTractor: undefined;
   ProviderPayouts: undefined;

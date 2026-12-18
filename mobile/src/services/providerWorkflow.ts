@@ -271,7 +271,9 @@ export async function syncProviderRegistrationFromApi(token?: string | null): Pr
               district: "",
               state: "",
               gstNumber: "",
-              yearsExperience: ""
+              yearsExperience: "",
+              documentLabels: [],
+              documents: []
             }),
             bankVerified: true,
             holderName: remote.bankHolderName || next.registrationDraft?.holderName || "",
@@ -396,7 +398,7 @@ export async function submitProviderRegistrationForApproval(token?: string | nul
     panNumber
   });
 
-  let next = {
+  let next: ProviderWorkflowState = {
     ...state,
     registrationStatus: "pending" as ProviderApprovalStatus,
     registrationDraft: draft

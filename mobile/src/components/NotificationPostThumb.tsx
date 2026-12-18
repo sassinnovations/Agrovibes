@@ -33,6 +33,7 @@ function toPreviewPost(props: NotificationPostThumbProps): HomePost | null {
     caption: "",
     likesCount: 0,
     commentsCount: 0,
+    createdAt: "",
     thumbnailUrl: props.postThumbnailUrl || undefined,
     imageUrl: props.postImageUrl || undefined,
     videoUrl: props.postVideoUrl || undefined
@@ -134,7 +135,6 @@ export function NotificationPostThumb(props: NotificationPostThumbProps) {
       <Pressable
         style={styles.wrap}
         onPress={props.onPress}
-        delayPressIn={80}
         accessibilityRole="button"
         accessibilityLabel="Open post"
       >

@@ -109,6 +109,8 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   const [followRequestsExpanded, setFollowRequestsExpanded] = useState(false);
   const followRequestsExpandedRef = useRef(followRequestsExpanded);
   followRequestsExpandedRef.current = followRequestsExpanded;
+  const [notifFilter, setNotifFilter] = useState<"all" | "bookings" | "social">("all");
+  const [showAllNotifications, setShowAllNotifications] = useState(false);
   const [listScrollEnabled, setListScrollEnabled] = useState(true);
   const [dismissedReady, setDismissedReady] = useState(false);
 
@@ -553,6 +555,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
 
   const openNotificationSheet = useCallback(() => {
     setFollowRequestsExpanded(false);
+    setShowAllNotifications(false);
     // Paint the sheet immediately with whatever we already have — refresh after interactions.
     setSheetSuppressed(false);
     setFeedPlaybackSuspended(true);
@@ -974,15 +977,120 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     return note || "Provider application update";
   };
 
+  const isRentalKind = useCallback((kind: string, n?: any) => {
+    const k = String(kind || "").toLowerCase();
+    const note = String(n?.commentExcerpt || "");
+    return (
+      k.startsWith("rental_") ||
+      k.includes("listing") ||
+      k.includes("booking") ||
+      /listing (submitted|approved|unpublished)|new booking|booking (approved|declined|requested|confirmed)|complete payment within|was sent for approval/i.test(
+        note
+      )
+    );
+  }, []);
+
+  const isSystemAlertKind = useCallback(
+    (kind: string, n?: any) => {
+      const k = String(kind || "").toLowerCase();
+      return (
+        k === "weather_alert" ||
+        k === "provider_kyc_approved" ||
+        k === "provider_kyc_rejected" ||
+        k === "provider_kyc_submitted" ||
+        String(n?.commentExcerpt || "").includes("provider_kyc") ||
+        isRentalKind(k, n)
+      );
+    },
+    [isRentalKind]
+  );
+
+  const extractBookingTitleFromNote = useCallback((rawText: string) => {
+    const clean = String(rawText || "").trim();
+    if (!clean) return undefined;
+    const stripped = clean.replace(
+      /^(new booking request|new booking|booking requested|booking approved|booking confirmed|booking declined|payment required)\.\s*/i,
+      ""
+    );
+    const forMatch = stripped.match(/^(?:your (?:booking )?request for\s+)?(.+?)\s+(?:requested for|was booked for|is approved|is paid and confirmed|is confirmed for|was approved|was declined|on \d)/i);
+    const title = (forMatch?.[1] || "").trim();
+    return title.length >= 2 ? title : undefined;
+  }, []);
+
+  const rentalTargetForNotification = useCallback(
+    (
+      kind: string,
+      n: any
+    ):
+      | { root: "ProviderMain"; screen: "Listing" }
+      | {
+          root: "ProviderMain";
+          screen: "Rental";
+          params: {
+            initialTab: "bookings";
+            bookingStatus: "All" | "Pending" | "Confirmed" | "Completed" | "Cancelled";
+            focusBookingTitle?: string;
+            navNonce: number;
+          };
+        }
+      | {
+          root: "Main";
+          screen: "Search";
+          params: { focusBookings: true; focusTitle?: string; navNonce: number };
+        } => {
+      const k = String(kind || "").toLowerCase();
+      const noteRaw = String(n?.commentExcerpt || "");
+      const note = noteRaw.toLowerCase();
+      if (
+        k.startsWith("rental_listing_") ||
+        note.includes("was sent for approval") ||
+        note.includes("listing approved") ||
+        note.includes("listing unpublished")
+      ) {
+        return { root: "ProviderMain", screen: "Listing" };
+      }
+      const focusTitle = extractBookingTitleFromNote(noteRaw);
+      if (
+        k === "rental_booking_created" ||
+        note.includes("new booking") ||
+        note.includes("approve or reject in provider bookings") ||
+        note.includes("paid and confirmed") ||
+        note.includes("was booked")
+      ) {
+        const bookingStatus: "Pending" | "Confirmed" | "Cancelled" =
+          note.includes("paid and confirmed") || k === "rental_booking_confirmed"
+            ? "Confirmed"
+            : note.includes("declined") || note.includes("rejected") || k === "rental_booking_rejected"
+              ? "Cancelled"
+              : "Pending";
+        return {
+          root: "ProviderMain",
+          screen: "Rental",
+          params: {
+            initialTab: "bookings",
+            bookingStatus,
+            focusBookingTitle: focusTitle,
+            navNonce: Date.now()
+          }
+        };
+      }
+      return {
+        root: "Main",
+        screen: "Search",
+        params: {
+          focusBookings: true,
+          focusTitle,
+          navNonce: Date.now()
+        }
+      };
+    },
+    [extractBookingTitleFromNote]
+  );
+
   const liveStartLabel = (n: any) => {
     const type = String(n?.type || "");
     const note = String(n.commentExcerpt || "").trim();
-    if (
-      type.startsWith("rental_") ||
-      type.includes("listing") ||
-      type.includes("booking") ||
-      /listing (submitted|approved|unpublished)|new booking|booking (approved|declined)|was sent for approval/i.test(note)
-    ) {
+    if (isRentalKind(type, n)) {
       return note || "Rental update";
     }
     if (
@@ -1069,14 +1177,29 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     }
   }, [pendingRequestItems.length]);
 
+  const filteredDatedItems = useMemo(() => {
+    const dated = notificationItems.filter((item) => item.kind !== "pending");
+    if (notifFilter === "bookings") {
+      return dated.filter((item) => isSystemAlertKind(item.kind, item.entry) || item.kind.startsWith("live"));
+    }
+    if (notifFilter === "social") {
+      return dated.filter((item) => !isSystemAlertKind(item.kind, item.entry) && !item.kind.startsWith("live"));
+    }
+    return dated;
+  }, [isSystemAlertKind, notifFilter, notificationItems]);
+
+  const visibleDatedItems = useMemo(
+    () => (showAllNotifications ? filteredDatedItems : filteredDatedItems.slice(0, 15)),
+    [filteredDatedItems, showAllNotifications]
+  );
+
   const notificationSections = useMemo(() => {
-    const datedItems = notificationItems.filter((item) => item.kind !== "pending");
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const startOfYesterday = startOfToday.getTime() - 24 * 60 * 60 * 1000;
 
     const grouped = new Map<string, Array<{ kind: string; createdAt: string; entry: any; key: string }>>();
-    for (const item of datedItems) {
+    for (const item of visibleDatedItems) {
       const createdMs = toMillis(item.createdAt);
       const label =
         createdMs >= startOfToday.getTime()
@@ -1093,7 +1216,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     return order
       .map((label) => ({ label, items: grouped.get(label) || [] }))
       .filter((section) => section.items.length > 0);
-  }, [notificationItems]);
+  }, [visibleDatedItems]);
 
   const relativeTimeLabel = useCallback((createdAt: string) => {
     const createdMs = Date.parse(String(createdAt || ""));
@@ -1206,6 +1329,90 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     return "heart";
   }, []);
 
+  const handleNotificationPress = useCallback(
+    (item: { kind: string; entry: any }) => {
+      const n = item.entry;
+      const kind = String(item.kind || "");
+      bumpLastSeenFromEntry(n);
+      if (token && !n?.isLocal && typeof n?.id === "number") {
+        void markSocialNotificationRead(token, Number(n.id)).catch(() => {});
+      }
+      if (kind === "post_like" || kind === "post_tag" || kind === "post_comment" || kind === "comment_reply") {
+        const postId = Number(n?.postId);
+        if (Number.isFinite(postId) && postId > 0) {
+          onOpenPostFromNotification(n);
+        } else {
+          onOpenActorProfile(n);
+        }
+        return;
+      }
+      if (kind === "live_host_reminder") {
+        onStartScheduledLiveFromNotif(n);
+        return;
+      }
+      if (kind === "live_start" || kind === "live_scheduled" || kind === "live_reminder") {
+        const postId = Number(n?.postId);
+        if (kind === "live_start" && !isLivePostEnded(n) && Number.isFinite(postId) && postId > 0) {
+          void onJoinLive(n);
+          return;
+        }
+        if (Number.isFinite(postId) && postId > 0) {
+          onOpenPostFromNotification(n);
+          return;
+        }
+        closeNotificationSheet();
+        navigateToJoinLive();
+        return;
+      }
+      if (kind === "weather_alert") {
+        closeNotificationSheet();
+        navigateToWeather();
+        return;
+      }
+      if (kind === "provider_kyc_approved") {
+        closeNotificationSheet();
+        if (navigationRef.isReady()) navigationRef.navigate("ProviderMain", { screen: "Overview" });
+        return;
+      }
+      if (kind === "provider_kyc_rejected") {
+        closeNotificationSheet();
+        if (navigationRef.isReady()) navigationRef.navigate("ProviderOnboarding");
+        return;
+      }
+      if (kind === "provider_kyc_submitted") {
+        closeNotificationSheet();
+        if (navigationRef.isReady()) navigationRef.navigate("Main", { screen: "Profile" });
+        return;
+      }
+      if (isRentalKind(kind, n)) {
+        const target = rentalTargetForNotification(kind, n);
+        closeNotificationSheet();
+        if (navigationRef.isReady()) {
+          if (target.root === "ProviderMain") {
+            if (target.screen === "Rental") {
+              navigationRef.navigate("ProviderMain", { screen: "Rental", params: target.params });
+            } else {
+              navigationRef.navigate("ProviderMain", { screen: "Listing" });
+            }
+          } else {
+            navigationRef.navigate("Main", { screen: "Search", params: target.params });
+          }
+        }
+        return;
+      }
+      onOpenActorProfile(n);
+    },
+    [
+      bumpLastSeenFromEntry,
+      closeNotificationSheet,
+      isRentalKind,
+      onOpenActorProfile,
+      onOpenPostFromNotification,
+      rentalTargetForNotification,
+      token
+    ]
+  );
+
   const value = useMemo<NotificationPanelContextValue>(
     () => ({
       sheetOpen,
@@ -1262,6 +1469,29 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
               <Text style={styles.sheetTitle}>{t("notifications")}</Text>
               <View style={styles.headerBackBtn} />
             </View>
+            <View style={styles.filterRow}>
+              {(
+                [
+                  { id: "all", label: `All (${notificationItems.length})` },
+                  { id: "bookings", label: "Bookings & Alerts" },
+                  { id: "social", label: "Social" }
+                ] as const
+              ).map((tab) => {
+                const active = notifFilter === tab.id;
+                return (
+                  <Pressable
+                    key={tab.id}
+                    style={[styles.filterChip, active ? styles.filterChipActive : null]}
+                    onPress={() => setNotifFilter(tab.id)}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.filterChipText, active ? styles.filterChipTextActive : null]}>
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
             <ScrollView
               contentContainerStyle={styles.sheetBody}
               scrollEnabled={listScrollEnabled}
@@ -1269,6 +1499,8 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
             >
               {notificationItems.length === 0 ? (
                 <Text style={styles.emptyText}>{t("noNotifications")}</Text>
+              ) : filteredDatedItems.length === 0 && pendingRequestItems.length === 0 ? (
+                <Text style={styles.emptyText}>No notifications in this filter yet.</Text>
               ) : null}
               {pendingRequestItems.length > 0 && !followRequestsExpanded ? (
                 <Pressable style={styles.followRequestSummaryCard} onPress={() => setFollowRequestsExpanded(true)}>
@@ -1304,9 +1536,12 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                             accessibilityLabel={`Open ${actorDisplayName(n)} profile`}
                           />
                         </View>
-                        <View style={[styles.figContentWrap, styles.figContentWrapExpanded]}>
+                        <Pressable
+                          style={[styles.figContentWrap, styles.figContentWrapExpanded]}
+                          onPress={() => onOpenActorProfile(n)}
+                        >
                           {renderNamedMessage(n, (m) => `${m} requested follow`)}
-                        </View>
+                        </Pressable>
                         <View style={styles.figRightWrap}>
                           <View style={styles.rowActionsHorizontal}>
                             <Pressable style={styles.declineBtnCompact} onPress={() => onRespond(n, "decline")}>
@@ -1341,48 +1576,72 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                       item.kind === "declined" ||
                       ((item.kind === "follow_back" || item.kind === "new_follow") && followStatus === "accepted");
 
-                    const openPostFromRow =
-                      item.kind === "post_like" ||
-                      item.kind === "post_tag" ||
-                      item.kind === "post_comment" ||
-                      item.kind === "comment_reply"
-                        ? () => onOpenPostFromNotification(n)
-                        : null;
+                    const isSystemAlert = isSystemAlertKind(item.kind, n);
+                    const isRental = isRentalKind(item.kind, n);
+                    const rentalTarget = isRental ? rentalTargetForNotification(item.kind, n) : null;
+                    const rentalCtaLabel =
+                      rentalTarget?.root === "ProviderMain"
+                        ? rentalTarget.screen === "Listing"
+                          ? "Listings"
+                          : "Bookings"
+                        : "Rentals";
+
+                    const onPressThisRow = () => handleNotificationPress(item);
 
                     const rowInner = (
                       <View style={[styles.figRow, !isLastRow ? styles.figRowDivider : null]}>
-                        <View style={styles.figAvatarWrap}>
-                          <StoryRingAvatar
-                            uri={actorAvatarUri(n)}
-                            name={actorDisplayName(n)}
-                            userId={n.actorId}
-                            userName={n.actorName}
-                            size={42}
-                            borderRadius={21}
-                            fallbackBackgroundColor="#404040"
-                            initialsColor="#f2f5f7"
-                            disableStoryOpen
-                            onPressFallback={() => onOpenActorProfile(n)}
-                            accessibilityLabel={`Open ${actorDisplayName(n)} profile`}
-                          />
-                          <View style={styles.figBadge}>
-                            <Ionicons name={notificationBadgeIcon(item.kind)} size={9} color="#1f2328" />
+                        {isSystemAlert ? (
+                          <Pressable
+                            style={[styles.figAvatarWrap, styles.systemAvatarWell]}
+                            onPress={onPressThisRow}
+                            accessibilityRole="button"
+                          >
+                            <Ionicons name={notificationBadgeIcon(item.kind)} size={20} color={APP_LIME} />
+                          </Pressable>
+                        ) : (
+                          <View style={styles.figAvatarWrap}>
+                            <StoryRingAvatar
+                              uri={actorAvatarUri(n)}
+                              name={actorDisplayName(n)}
+                              userId={n.actorId}
+                              userName={n.actorName}
+                              size={42}
+                              borderRadius={21}
+                              fallbackBackgroundColor="#404040"
+                              initialsColor="#f2f5f7"
+                              disableStoryOpen
+                              onPressFallback={() => onOpenActorProfile(n)}
+                              accessibilityLabel={`Open ${actorDisplayName(n)} profile`}
+                            />
+                            <View style={styles.figBadge}>
+                              <Ionicons name={notificationBadgeIcon(item.kind)} size={9} color="#1f2328" />
+                            </View>
                           </View>
-                        </View>
-                        <View
+                        )}
+                        <Pressable
                           style={[
                             styles.figContentWrap,
                             hideRightPaneForType ? styles.figContentWrapExpanded : null
                           ]}
+                          onPress={onPressThisRow}
+                          accessibilityRole="button"
                         >
                           {item.kind === "pending"
-                            ? renderNamedMessage(n, (m) => t("notifFollowRequest", { name: m }))
+                            ? renderNamedMessage(n, (m) => t("notifFollowRequest", { name: m }), {
+                                onPressRest: onPressThisRow
+                              })
                             : item.kind === "follow_back" || item.kind === "new_follow"
-                              ? renderNamedMessage(n, (m) => t("notifNowFollowing", { name: m }))
+                              ? renderNamedMessage(n, (m) => t("notifNowFollowing", { name: m }), {
+                                  onPressRest: onPressThisRow
+                                })
                               : item.kind === "accepted"
-                                ? renderNamedMessage(n, (m) => t("notifAcceptedRequest", { name: m }))
+                                ? renderNamedMessage(n, (m) => t("notifAcceptedRequest", { name: m }), {
+                                    onPressRest: onPressThisRow
+                                  })
                                 : item.kind === "declined"
-                                  ? renderNamedMessage(n, (m) => t("notifDeclinedRequest", { name: m }))
+                                  ? renderNamedMessage(n, (m) => t("notifDeclinedRequest", { name: m }), {
+                                      onPressRest: onPressThisRow
+                                    })
                                   : item.kind === "post_like" ||
                                       item.kind === "post_tag" ||
                                       item.kind === "post_comment" ||
@@ -1404,46 +1663,19 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                                           }
                                           return t("notifLikedYour", { name: m, kind });
                                         },
-                                        { onPressRest: openPostFromRow || undefined }
+                                        { onPressRest: onPressThisRow }
                                       )
-                                  : item.kind === "weather_alert"
-                                    ? (
-                                      <Text
-                                        style={styles.figMessageText}
-                                        onPress={() => {
-                                          closeNotificationSheet();
-                                          navigateToWeather();
-                                        }}
-                                      >
-                                        {liveStartLabel(n)}
-                                      </Text>
-                                    )
                                     : item.kind === "provider_kyc_approved" ||
                                         item.kind === "provider_kyc_rejected" ||
                                         item.kind === "provider_kyc_submitted"
-                                      ? (
-                                        <Text
-                                          style={styles.figMessageText}
-                                          onPress={() => {
-                                            closeNotificationSheet();
-                                            if (!navigationRef.isReady()) return;
-                                            if (item.kind === "provider_kyc_approved") {
-                                              navigationRef.navigate("ProviderMain");
-                                              return;
-                                            }
-                                            if (item.kind === "provider_kyc_rejected") {
-                                              navigationRef.navigate("ProviderOnboarding");
-                                              return;
-                                            }
-                                            navigationRef.navigate("Main", { screen: "Home" });
-                                          }}
-                                        >
-                                          {readableProviderUpdate(n)}
-                                        </Text>
-                                      )
-                                    : renderNamedMessage(n, (m) => liveStartLabel({ ...n, actorName: m }))}
+                                      ? <Text style={styles.figMessageText}>{readableProviderUpdate(n)}</Text>
+                                      : isSystemAlert
+                                        ? <Text style={styles.figMessageText}>{liveStartLabel(n)}</Text>
+                                        : renderNamedMessage(n, (m) => liveStartLabel({ ...n, actorName: m }), {
+                                            onPressRest: onPressThisRow
+                                          })}
                           <Text style={styles.figTimeText}>{relativeTimeLabel(item.createdAt)}</Text>
-                        </View>
+                        </Pressable>
                         {!hideRightPaneForType ? (
                           <View style={[styles.figRightWrap, styles.figRightWrapMedia]}>
                             {item.kind === "pending" ? (
@@ -1486,53 +1718,46 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                                 }
                                 if (liveEnded) {
                                   return (
-                                    <View style={styles.liveEndedBadge}>
+                                    <Pressable style={styles.liveEndedBadge} onPress={onPressThisRow}>
                                       <Text style={styles.liveEndedBadgeText}>{t("liveEndedBadge")}</Text>
-                                    </View>
+                                    </Pressable>
                                   );
                                 }
                                 const thumb = String(n.postThumbnailUrl || n.postImageUrl || n.thumbnailUrl || "").trim();
                                 if (thumb) {
-                                  return <Image source={{ uri: thumb }} style={styles.figPostPlaceholder} />;
+                                  return (
+                                    <Pressable onPress={onPressThisRow}>
+                                      <Image source={{ uri: thumb }} style={styles.figPostPlaceholder} />
+                                    </Pressable>
+                                  );
                                 }
                                 return (
-                                  <View style={[styles.figPostPlaceholder, styles.figLiveIconPlaceholder]}>
+                                  <Pressable
+                                    style={[styles.figPostPlaceholder, styles.figLiveIconPlaceholder]}
+                                    onPress={onPressThisRow}
+                                  >
                                     <Ionicons
                                       name={item.kind === "live_scheduled" || item.kind === "live_reminder" ? "calendar" : "videocam"}
                                       size={18}
                                       color="#9ca3af"
                                     />
-                                  </View>
+                                  </Pressable>
                                 );
                               })()
                             ) : item.kind === "provider_kyc_approved" ? (
-                              <Pressable
-                                style={styles.joinLiveBtn}
-                                onPress={() => {
-                                  closeNotificationSheet();
-                                  if (navigationRef.isReady()) navigationRef.navigate("ProviderMain");
-                                }}
-                              >
-                                <Text style={styles.joinLiveText}>Listings</Text>
+                              <Pressable style={styles.joinLiveBtn} onPress={onPressThisRow}>
+                                <Text style={styles.joinLiveText}>Dashboard</Text>
                               </Pressable>
                             ) : item.kind === "provider_kyc_rejected" ? (
-                              <Pressable
-                                style={styles.joinLiveBtn}
-                                onPress={() => {
-                                  closeNotificationSheet();
-                                  if (navigationRef.isReady()) navigationRef.navigate("ProviderOnboarding");
-                                }}
-                              >
+                              <Pressable style={styles.joinLiveBtn} onPress={onPressThisRow}>
                                 <Text style={styles.joinLiveText}>Review</Text>
                               </Pressable>
+                            ) : item.kind === "provider_kyc_submitted" ? (
+                              <Pressable style={styles.joinLiveBtn} onPress={onPressThisRow}>
+                                <Text style={styles.joinLiveText}>Profile</Text>
+                              </Pressable>
                             ) : item.kind === "weather_alert" ? (
-                              <Pressable
-                                style={styles.joinLiveBtn}
-                                onPress={() => {
-                                  closeNotificationSheet();
-                                  navigateToWeather();
-                                }}
-                              >
+                              <Pressable style={styles.joinLiveBtn} onPress={onPressThisRow}>
                                 <Text style={styles.joinLiveText}>Weather</Text>
                               </Pressable>
                             ) : item.kind === "post_like" ||
@@ -1546,17 +1771,25 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                                 postVideoUrl={n.postVideoUrl}
                                 postIsReel={n.postIsReel}
                                 token={token}
-                                onPress={openPostFromRow || undefined}
+                                onPress={onPressThisRow}
                               />
+                            ) : isRental ? (
+                              <Pressable style={styles.joinLiveBtn} onPress={onPressThisRow}>
+                                <Text style={styles.joinLiveText}>{rentalCtaLabel}</Text>
+                              </Pressable>
                             ) : (
-                              <View style={styles.figPostPlaceholder} />
+                              <Pressable
+                                style={[styles.figPostPlaceholder, styles.figLiveIconPlaceholder]}
+                                onPress={onPressThisRow}
+                              >
+                                <Ionicons name="notifications-outline" size={18} color="#9ca3af" />
+                              </Pressable>
                             )}
                           </View>
                         ) : null}
                       </View>
                     );
 
-                    // Avoid wrapping the whole row so name/avatar profile taps are not stolen.
                     const rowCore = rowInner;
 
                     if (item.kind === "pending") {
@@ -1574,6 +1807,24 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                   })}
                 </View>
               ))}
+              {filteredDatedItems.length > 15 ? (
+                <Pressable
+                  style={styles.showAllBtn}
+                  onPress={() => setShowAllNotifications((prev) => !prev)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.showAllText}>
+                    {showAllNotifications
+                      ? "Show less"
+                      : `Show all (${filteredDatedItems.length})`}
+                  </Text>
+                  <Ionicons
+                    name={showAllNotifications ? "chevron-up" : "chevron-down"}
+                    size={16}
+                    color={APP_LIME}
+                  />
+                </Pressable>
+              ) : null}
             </ScrollView>
               </View>
             </View>
@@ -1824,5 +2075,57 @@ const styles = StyleSheet.create({
   ,
   swipeShell: {
     borderRadius: 0
+  },
+  filterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingTop: 8,
+    paddingBottom: 4
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#303132",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)"
+  },
+  filterChipActive: {
+    backgroundColor: APP_LIME,
+    borderColor: APP_LIME
+  },
+  filterChipText: {
+    color: "#d1d5db",
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  filterChipTextActive: {
+    color: "#1b1f23",
+    fontWeight: "800"
+  },
+  systemAvatarWell: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: "rgba(201, 255, 53, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.3)"
+  },
+  showAllBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: "#303132",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.28)"
+  },
+  showAllText: {
+    color: APP_LIME,
+    fontSize: 13,
+    fontWeight: "700"
   }
 });

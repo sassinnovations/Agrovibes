@@ -5871,7 +5871,7 @@ router.get("/v1/social/notifications", authRequired, async (req, res) => {
         n.actor_id AS "actorId",
         n.post_id AS "postId",
         n.comment_excerpt AS "commentExcerpt",
-        u.full_name AS "actorName",
+        COALESCE(NULLIF(TRIM(u.full_name), ''), 'Cropvibe') AS "actorName",
         NULLIF(TRIM(u.avatar_url), '') AS "actorAvatarUrl",
         COALESCE(f.status, 'pending') AS "followStatus",
         CASE
@@ -5887,7 +5887,7 @@ router.get("/v1/social/notifications", authRequired, async (req, res) => {
         p.live_status AS "postLiveStatus",
         p.live_ended_at AS "postLiveEndedAt"
       FROM social_notifications n
-      JOIN learn_users u ON u.id = n.actor_id
+      LEFT JOIN learn_users u ON u.id = n.actor_id
       LEFT JOIN social_follows f ON f.id = n.follow_id
       LEFT JOIN home_posts p ON p.id = n.post_id
       WHERE n.user_id = $1
@@ -5902,7 +5902,7 @@ router.get("/v1/social/notifications", authRequired, async (req, res) => {
           )
         )
       ORDER BY n.created_at DESC
-      LIMIT 50
+      LIMIT 200
       `,
       [currentUserId]
     );
@@ -12670,6 +12670,12 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
           note
         });
         res.status(201).json({ booking: created.booking });
+        notifyRentalUser(
+          userId,
+          "Booking requested",
+          `Your request for ${created.listingTitle} on ${bookingDate} at ${bookingTime} was sent to the provider.`,
+          "rental_booking_requested"
+        );
         if (created.providerUserId > 0) {
           notifyRentalUser(
             created.providerUserId,
@@ -12711,6 +12717,12 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
       [userId, listingId || null, title, category, location, bookingDate, note, providerUserId || null]
     );
     res.status(201).json({ booking: inserted.rows[0] });
+    notifyRentalUser(
+      userId,
+      "Booking requested",
+      `Your booking request for ${title} on ${bookingDate} was submitted.`,
+      "rental_booking_requested"
+    );
     if (providerUserId > 0) {
       notifyRentalUser(providerUserId, "New booking", `${title} was booked for ${bookingDate}.`, "rental_booking_created", { bookingId: inserted.rows[0]?.id });
     }
@@ -13124,6 +13136,7 @@ router.post("/v1/admin/kyc/:id/respond", authRequired, requireRole("admin"), asy
         message
       ]
     );
+    emitNotificationSync(row.userId, { unreadDelta: 1 });
     res.json({ submission: row });
   } catch (error) {
     res.status(500).json({ message: "Failed to update KYC submission", error: error?.message || String(error) });
