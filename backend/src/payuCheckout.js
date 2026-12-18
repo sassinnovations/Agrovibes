@@ -81,20 +81,18 @@ function generatePayUHash(data, salt) {
 function requestHash({
   key,
   salt,
-  saltV2,
-  hashMode,
   txnid,
   amount,
   productinfo,
   firstname,
   email,
-  udf1,
-  udf2,
-  udf3,
-  udf4,
-  udf5
+  udf1 = "",
+  udf2 = "",
+  udf3 = "",
+  udf4 = "",
+  udf5 = ""
 }) {
-  const data = {
+  const hashString = [
     key,
     txnid,
     amount,
@@ -105,17 +103,19 @@ function requestHash({
     udf2,
     udf3,
     udf4,
-    udf5
-  };
+    udf5,
+    "",
+    "",
+    "",
+    "",
+    "",
+    salt
+  ].join("|");
 
-  const v1 = generatePayUHash(data, salt);
-
-  if (hashMode === "dual") {
-    const v2 = saltV2 ? generatePayUHash(data, saltV2) : v1;
-    return JSON.stringify({ v1, v2 });
-  }
-
-  return v1;
+  return crypto
+    .createHash("sha512")
+    .update(hashString, "utf8")
+    .digest("hex");
 }
 
 function responseHash({ salt, status, key, txnid, amount, productinfo, firstname, email, additionalCharges }) {
