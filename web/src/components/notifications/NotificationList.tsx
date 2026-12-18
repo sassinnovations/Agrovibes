@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { useState } from "react";
 import type { SocialNotificationItem, SocialPostActivityNotification } from "../../api/social";
 import { UserAvatar } from "../messages/UserAvatar";
 import "./NotificationList.css";
@@ -17,7 +18,18 @@ type Props = {
   onFollowBack: (actorId: number) => void;
   onDismiss: (entry: SocialNotificationItem | SocialPostActivityNotification) => void;
   activityLabel: (entry: SocialPostActivityNotification) => string;
+  onBookingDecision: (entry: SocialPostActivityNotification, bookingId: number, status: "approved" | "rejected") => Promise<void>;
 };
+
+function rentalBookingId(entry: SocialPostActivityNotification) {
+  const direct = Number(entry.bookingId);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  try {
+    const parsed = JSON.parse(String(entry.commentExcerpt || "")) as { kind?: string; bookingId?: number };
+    const id = Number(parsed.bookingId);
+    return parsed.kind === "rental_booking" && Number.isFinite(id) && id > 0 ? id : null;
+  } catch { return null; }
+}
 
 function relativeTimeLabel(iso: string) {
   const ts = Date.parse(iso || "");
@@ -70,8 +82,11 @@ export function NotificationList({
   onRespond,
   onFollowBack,
   onDismiss,
-  activityLabel
+  activityLabel,
+  onBookingDecision
 }: Props) {
+  const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
+  const [bookingActionError, setBookingActionError] = useState("");
   if (items.length === 0) {
     return <p className="notification-list__empty">No notifications yet.</p>;
   }
@@ -173,9 +188,24 @@ export function NotificationList({
 
         const act = n as SocialPostActivityNotification;
         const thumb = postThumb(act);
-        const dest = postPath(act);
+        const bookingId = rentalBookingId(act);
+        const bookingRequest = act.type === "rental_booking_created";
+        const paymentDue = act.type === "rental_booking_payment_due";
+        const dest = bookingRequest
+          ? `/provider/rental?tab=bookings${bookingId ? `&bookingId=${bookingId}` : ""}`
+          : paymentDue
+            ? `/rentals${bookingId ? `?payBooking=${bookingId}` : "#bookings"}#bookings`
+            : postPath(act);
+        const decideBooking = async (status: "approved" | "rejected") => {
+          if (!bookingId) return;
+          setBusyBookingId(bookingId);
+          setBookingActionError("");
+          try { await onBookingDecision(act, bookingId, status); }
+          catch (error) { setBookingActionError(error instanceof Error ? error.message : "Could not update the booking."); }
+          finally { setBusyBookingId(null); }
+        };
         return (
-          <div key={item.key} className="notification-list__row">
+          <div key={item.key} className={`notification-list__row notification-list__row--${bookingRequest ? "booking" : paymentDue ? "payment" : "activity"}`}>
             {toProfile ? (
               <Link to={toProfile} className="notification-list__avatar-link">
                 <UserAvatar uri={avatarUrl} name={actorName} size={44} />
@@ -192,16 +222,27 @@ export function NotificationList({
                 <p>{activityLabel(act)}</p>
               )}
               <time>{relativeTimeLabel(item.createdAt)}</time>
+              {bookingActionError ? <p className="notification-list__error" role="alert">{bookingActionError}</p> : null}
+              {bookingRequest ? (
+                <div className="notification-list__actions">
+                  <Link className="notification-list__open" to={dest || "/provider/rental?tab=bookings"}>Open bookings</Link>
+                  {bookingId ? <>
+                    <button type="button" className="notification-list__accept" disabled={busyBookingId === bookingId} onClick={() => void decideBooking("approved")}>{busyBookingId === bookingId ? "Updating…" : "Approve"}</button>
+                    <button type="button" className="notification-list__decline" disabled={busyBookingId === bookingId} onClick={() => void decideBooking("rejected")}>Reject</button>
+                  </> : null}
+                </div>
+              ) : null}
+              {paymentDue ? <div className="notification-list__actions"><Link className="notification-list__pay" to={dest || "/rentals#bookings"}>Pay now <span aria-hidden="true">→</span></Link></div> : null}
             </div>
-            {thumb && dest ? (
+            {!bookingRequest && !paymentDue && thumb && dest ? (
               <Link to={dest} className="notification-list__thumb">
                 <img src={thumb} alt="" />
               </Link>
-            ) : (
+            ) : !bookingRequest && !paymentDue ? (
               <button type="button" className="notification-list__dismiss" onClick={() => onDismiss(act)}>
                 Dismiss
               </button>
-            )}
+            ) : null}
           </div>
         );
       })}

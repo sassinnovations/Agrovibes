@@ -35,7 +35,11 @@ export function RentalCategoryPage() {
   const [params] = useSearchParams();
   const savedPlace = readRentalPlace();
   const location = params.get("location") || savedPlace?.label || user?.locationLabel?.trim() || "Add location";
-  const machinerySub = String(params.get("sub") || "").trim().toLowerCase();
+  // `sub` is only meaningful for machinery. Ignore stale category filters that
+  // may remain in copied/old links so they cannot label or narrow other pages.
+  const machinerySub = categoryId === "machinery"
+    ? String(params.get("sub") || "").trim().toLowerCase()
+    : "";
   const nearLat = Number(params.get("lat"));
   const nearLng = Number(params.get("lng"));
   const lat = Number.isFinite(nearLat) ? nearLat : savedPlace?.lat ?? user?.locationLat;
@@ -207,7 +211,7 @@ export function RentalCategoryPage() {
                 : category.title
           : "All rentals"}
       </h2>
-      <p className="rentals-note">{category ? category.blurb : location}</p>
+      <p className="rentals-category-intro">{category ? category.blurb : `Showing approved rentals near ${location}. Choose an item to see its rate and request a time.`}</p>
       {error ? <p className="rentals-error">{error}</p> : null}
       {notice ? <p className="rentals-note">{notice}</p> : null}
 
@@ -248,14 +252,14 @@ export function RentalCategoryPage() {
                 />
               );
             })()}
+            <span className="rentals-card__eyebrow">{row.category || category?.title || "Farm rental"}</span>
             <strong>{row.title}</strong>
-            <p>
-              {row.providerName}
-              {row.category ? ` · ${row.category}` : ""}
-              {row.locationLabel ? ` · ${row.locationLabel}` : ""}
-              {row.distanceKm != null && row.distanceKm !== "" ? ` · ${row.distanceKm} km away` : ""}
-              {` · ${rateLabel(row)}`}
-            </p>
+            <div className="rentals-card__meta">
+              {row.providerName ? <span>Provider · {row.providerName}</span> : null}
+              {row.locationLabel ? <span>{row.locationLabel}</span> : null}
+              {row.distanceKm != null && row.distanceKm !== "" ? <span>{row.distanceKm} km away</span> : null}
+            </div>
+            <div className="rentals-card__rate">{rateLabel(row)}</div>
             {Number(row.providerUserId) === Number(user?.id) ? (
               <p className="rentals-note">This is your listing. You can book other providers only.</p>
             ) : (

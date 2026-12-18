@@ -13,7 +13,7 @@ export function MessagesChatPlaceholder() {
         </svg>
       </div>
       <h2>Your messages</h2>
-      <p>Send private photos and messages to a friend or group.</p>
+      <p>Choose a conversation or search for someone to start chatting.</p>
     </div>
   );
 }

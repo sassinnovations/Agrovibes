@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import {
   decideProviderBooking,
@@ -15,14 +16,61 @@ import { listingStatusText } from "./providerStatus";
 import { usePullToRefresh } from "./usePullToRefresh";
 
 type Tab = "inventory" | "bookings" | "payments" | "reports";
+type BookingFilter = "all" | "awaiting" | "payment" | "confirmed" | "closed";
+
+const TAB_ITEMS: Array<{ id: Tab; label: string; help: string }> = [
+  { id: "inventory", label: "Inventory", help: "Your rental listings" },
+  { id: "bookings", label: "Bookings", help: "Requests from customers" },
+  { id: "payments", label: "Payments", help: "Payment status by booking" },
+  { id: "reports", label: "Reports", help: "Activity from your inventory" }
+];
+
+function normalizedStatus(status?: string | null) {
+  return String(status || "pending").trim().toLowerCase();
+}
+
+function isAwaiting(status: string) {
+  return status === "held" || status === "pending";
+}
+
+function isConfirmed(status: string) {
+  return status === "confirmed" || status === "approved";
+}
+
+function statusLabel(status: string) {
+  if (status === "held" || status === "pending") return "Awaiting your decision";
+  if (status === "payment_pending") return "Waiting for customer payment";
+  if (isConfirmed(status)) return "Confirmed and paid";
+  if (status === "rejected" || status === "declined") return "Declined";
+  if (status === "expired") return "Expired";
+  return status ? status.charAt(0).toUpperCase() + status.slice(1) : "Pending";
+}
+
+function amountValue(value?: string | number | null) {
+  const amount = Number(String(value ?? "").replace(/[^0-9.]/g, ""));
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+function money(value: number) {
+  return `₹${Math.round(value).toLocaleString("en-IN")}`;
+}
+
+function bookingMatchesListing(booking: ProviderBooking, listing: ProviderListing) {
+  if (booking.listingId) return String(booking.listingId) === String(listing.id);
+  return booking.title.trim().toLowerCase().startsWith(listing.title.trim().toLowerCase());
+}
 
 export function ProviderRentalPage() {
   const { token } = useAuth();
-  const [tab, setTab] = useState<Tab>("inventory");
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => searchParams.get("tab") === "bookings" ? "bookings" : "inventory");
   const [listings, setListings] = useState<ProviderListing[]>([]);
   const [bookings, setBookings] = useState<ProviderBooking[]>([]);
   const [status, setStatus] = useState("not_submitted");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [bookingFilter, setBookingFilter] = useState<BookingFilter>("all");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editRate, setEditRate] = useState("");
@@ -31,6 +79,7 @@ export function ProviderRentalPage() {
 
   const load = async () => {
     if (!token) return;
+    setLoading(true);
     try {
       const [kyc, listed, booked] = await Promise.all([
         fetchProviderKycStatus(token),
@@ -38,11 +87,14 @@ export function ProviderRentalPage() {
         fetchProviderBookings(token)
       ]);
       setStatus(kyc.status);
-      setListings((listed.listings || []).filter((row) => String(row.channel || "Rental").toLowerCase() === "rental"));
-      setBookings(booked.bookings || []);
+      const rentalListings = (listed.listings || []).filter((row) => String(row.channel || "Rental").toLowerCase() === "rental");
+      setListings(rentalListings);
+      setBookings((booked.bookings || []).filter((booking) => rentalListings.some((listing) => bookingMatchesListing(booking, listing))));
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load rentals.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -75,12 +127,12 @@ export function ProviderRentalPage() {
     }
   };
 
-  const decide = async (id: number, status: "approved" | "rejected") => {
+  const decide = async (id: number, next: "approved" | "rejected") => {
     if (!token) return;
     setBusyId(id);
     try {
-      const result = await decideProviderBooking(token, id, status);
-      const nextStatus = result.booking?.status || (status === "approved" ? "payment_pending" : "rejected");
+      const result = await decideProviderBooking(token, id, next);
+      const nextStatus = result.booking?.status || (next === "approved" ? "payment_pending" : "rejected");
       setBookings((rows) => rows.map((row) => (row.id === id ? { ...row, status: nextStatus } : row)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update the booking.");
@@ -95,66 +147,115 @@ export function ProviderRentalPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  useEffect(() => {
+    if (searchParams.get("tab") === "bookings") setTab("bookings");
+    const bookingId = searchParams.get("bookingId");
+    if (!bookingId || loading) return;
+    window.requestAnimationFrame(() => document.querySelector(`[data-booking-id="${CSS.escape(bookingId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }, [loading, searchParams]);
+
+  const counts = useMemo(() => ({
+    inventory: listings.length,
+    available: listings.filter((row) => String(row.status).toLowerCase() === "approved").length,
+    awaiting: bookings.filter((row) => isAwaiting(normalizedStatus(row.status))).length,
+    payment: bookings.filter((row) => normalizedStatus(row.status) === "payment_pending").length,
+    confirmed: bookings.filter((row) => isConfirmed(normalizedStatus(row.status))).length
+  }), [listings, bookings]);
+
+  const visibleBookings = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return bookings.filter((row) => {
+      const status = normalizedStatus(row.status);
+      const matchesFilter =
+        bookingFilter === "all" ||
+        (bookingFilter === "awaiting" && isAwaiting(status)) ||
+        (bookingFilter === "payment" && status === "payment_pending") ||
+        (bookingFilter === "confirmed" && isConfirmed(status)) ||
+        (bookingFilter === "closed" && ["expired", "rejected", "declined"].includes(status));
+      const text = [row.title, row.customerName, row.customerPhone, row.location, row.date].join(" ").toLowerCase();
+      return matchesFilter && (!needle || text.includes(needle));
+    });
+  }, [bookings, bookingFilter, search]);
+
+  const paymentRows = useMemo(
+    () => bookings.filter((row) => ["payment_pending", "confirmed", "approved", "expired"].includes(normalizedStatus(row.status))),
+    [bookings]
+  );
+  const paidAmount = bookings.reduce((sum, row) => isConfirmed(normalizedStatus(row.status)) ? sum + amountValue(row.amount) : sum, 0);
+  const dueAmount = bookings.reduce((sum, row) => normalizedStatus(row.status) === "payment_pending" ? sum + amountValue(row.amount) : sum, 0);
+
+  const reportRows = useMemo(() => listings.map((listing) => {
+    const related = bookings.filter((booking) => bookingMatchesListing(booking, listing));
+    const confirmed = related.filter((booking) => isConfirmed(normalizedStatus(booking.status)));
+    return {
+      listing,
+      bookings: related.length,
+      awaiting: related.filter((booking) => isAwaiting(normalizedStatus(booking.status))).length,
+      payment: related.filter((booking) => normalizedStatus(booking.status) === "payment_pending").length,
+      confirmed: confirmed.length,
+      paidAmount: confirmed.reduce((sum, booking) => sum + amountValue(booking.amount), 0)
+    };
+  }), [listings, bookings]);
+  const reportMaxBookings = Math.max(1, ...reportRows.map((row) => row.bookings));
+
+  const tabHelp = TAB_ITEMS.find((item) => item.id === tab)?.help;
+
   return (
-    <section className="provider-panel" ref={pageRef}>
+    <section className="provider-panel provider-rental" ref={pageRef}>
       <div className={`provider-pull${pull.open ? " is-open" : ""}`}>{pull.open ? pull.label : ""}</div>
-      <div className="provider-subtabs" role="tablist">
-        {(
-          [
-            ["inventory", "Inventory"],
-            ["bookings", "Bookings"],
-            ["payments", "Payments"],
-            ["reports", "Reports"]
-          ] as const
-        ).map(([id, label]) => (
-          <button key={id} type="button" className={tab === id ? "is-active" : ""} onClick={() => setTab(id)}>
-            {label}
+      <header className="provider-rental__head">
+        <div><span className="provider-rental__eyebrow">Rental workspace</span><h1>Manage your rentals</h1><p>{tabHelp} · Review activity and keep your listings up to date.</p></div>
+        <Link className="provider-btn" to="/provider/listings/new">+ Create listing</Link>
+      </header>
+
+      <div className="provider-kpis">
+        <article><span>Rental listings</span><strong>{counts.inventory}</strong><small>{counts.available} approved and live</small></article>
+        <article><span>Awaiting your decision</span><strong>{counts.awaiting}</strong><small>Booking requests to review</small></article>
+        <article><span>Payment due</span><strong>{counts.payment}</strong><small>{money(dueAmount)} pending</small></article>
+        <article><span>Paid bookings</span><strong>{counts.confirmed}</strong><small>{money(paidAmount)} confirmed value</small></article>
+      </div>
+
+      <div className="provider-subtabs" role="tablist" aria-label="Rental management sections">
+        {TAB_ITEMS.map((item) => (
+          <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? "is-active" : ""} onClick={() => { setTab(item.id); setSearch(""); }}>
+            {item.label}
           </button>
         ))}
       </div>
       {error ? <p className="provider-error">{error}</p> : null}
-      {status !== "approved" ? (
-        <p className="provider-note">Registration is {status.replace(/_/g, " ")}. Listings go live after admin approval.</p>
-      ) : null}
+      {status !== "approved" ? <p className="provider-note">Registration is {status.replace(/_/g, " ")}. Listings go live after admin approval.</p> : null}
+      {loading ? <div className="provider-empty"><strong>Loading rental workspace…</strong><span>Gathering your listings and booking activity.</span></div> : null}
 
-      {tab === "inventory" ? (
+      {!loading && tab === "inventory" ? (
         listings.length === 0 ? (
-          <p>Your rental listings will appear here after you publish one.</p>
+          <div className="provider-empty"><strong>Your inventory is empty</strong><span>Create your first rental listing to start receiving requests.</span><Link className="provider-btn" to="/provider/listings/new">Create a listing</Link></div>
         ) : (
-          <div className="provider-list">
+          <div className="provider-list provider-list--inventory">
             {listings.map((row) => {
               const photo = row.imageUrl || listingImage(row.id);
-              const amount = Number(String(row.dailyRate ?? "").replace(/[^0-9.]/g, ""));
+              const amount = amountValue(row.dailyRate);
               return (
-                <article key={row.id} className="provider-card">
+                <article key={row.id} className="provider-card provider-inventory-card">
                   {photo ? <img className="provider-card__photo" src={photo} alt="" /> : <div className="provider-card__photo provider-card__photo--empty" />}
-                  <strong>{row.title}</strong>
-                  <span>
-                    {row.category} · {row.channel}
-                  </span>
-                  <em>{listingStatusText(row.status)}</em>
-                  <span>{amount > 0 ? `₹${Math.round(amount).toLocaleString("en-IN")}${row.rateUnit ? ` / ${row.rateUnit}` : ""}` : "Rate not set"}</span>
                   {editingId === row.id ? (
-                    <div className="provider-card__actions">
-                      <input value={editTitle} onChange={(event) => setEditTitle(event.target.value)} />
-                      <input value={editRate} onChange={(event) => setEditRate(event.target.value)} inputMode="decimal" placeholder="Rate" />
-                      <button type="button" disabled={busyId === row.id} onClick={() => void saveListing(row.id)}>Save</button>
-                      <button type="button" onClick={() => setEditingId(null)}>Cancel</button>
+                    <div className="provider-inventory-card__edit">
+                      <label>Listing name<input value={editTitle} onChange={(event) => setEditTitle(event.target.value)} /></label>
+                      <label>Rate<input value={editRate} onChange={(event) => setEditRate(event.target.value)} inputMode="decimal" placeholder="Rate" /></label>
+                      <div className="provider-card__actions">
+                        <button type="button" disabled={busyId === row.id} onClick={() => void saveListing(row.id)}>{busyId === row.id ? "Saving…" : "Save changes"}</button>
+                        <button type="button" className="provider-btn--ghost" onClick={() => setEditingId(null)}>Cancel</button>
+                      </div>
                     </div>
                   ) : (
-                    <div className="provider-card__actions">
-                      <button type="button" disabled={busyId === row.id} onClick={() => void removeListing(row.id)}>Delete</button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(row.id);
-                          setEditTitle(row.title);
-                          setEditRate(row.dailyRate == null ? "" : String(row.dailyRate));
-                        }}
-                      >
-                        Edit
-                      </button>
-                    </div>
+                    <>
+                      <div className="provider-inventory-card__title"><strong>{row.title}</strong><em className={`provider-status-chip is-${String(row.status).toLowerCase()}`}>{listingStatusText(row.status)}</em></div>
+                      <span>{row.category} · {row.channel}</span>
+                      <strong className="provider-inventory-card__rate">{amount > 0 ? `${money(amount)}${row.rateUnit ? ` / ${row.rateUnit}` : ""}` : "Rate not set"}</strong>
+                      <div className="provider-card__actions">
+                        <button type="button" disabled={busyId === row.id} onClick={() => { setEditingId(row.id); setEditTitle(row.title); setEditRate(row.dailyRate == null ? "" : String(row.dailyRate)); }}>Edit listing</button>
+                        <button type="button" className="provider-btn--danger" disabled={busyId === row.id} onClick={() => void removeListing(row.id)}>{busyId === row.id ? "Working…" : "Delete"}</button>
+                      </div>
+                    </>
                   )}
                 </article>
               );
@@ -163,74 +264,89 @@ export function ProviderRentalPage() {
         )
       ) : null}
 
-      {tab === "bookings" ? (
-        bookings.length === 0 ? (
-          <p>Customer bookings will appear here.</p>
-        ) : (
-          <div className="provider-list">
-            {bookings.map((row) => {
-              const status = String(row.status || "pending").toLowerCase();
-              const awaiting = status === "held" || status === "pending";
-              const statusLabel =
-                status === "held"
-                  ? "Awaiting your decision"
-                  : status === "payment_pending"
-                    ? "Waiting for customer payment"
-                    : status === "confirmed"
-                      ? "Confirmed"
-                      : status === "expired"
-                        ? "Expired"
-                        : status
-                          ? status.charAt(0).toUpperCase() + status.slice(1)
-                          : "Pending";
-              return (
-              <article key={row.id} className="provider-card">
-                <strong>{row.title}</strong>
-                <span>
-                  {row.customerName || "Customer"}
-                  {row.customerPhone ? ` · ${row.customerPhone}` : ""}
-                </span>
-                <span>
-                  {row.date || "Date not set"}
-                  {row.time ? ` · ${row.time}` : ""}
-                  {` · ${row.location || "Location not set"}`}
-                </span>
-                {row.note ? <span>{row.note}</span> : null}
-                <em>{statusLabel}</em>
-                {awaiting ? (
-                  <div className="provider-card__actions">
-                    <button type="button" disabled={busyId === row.id} onClick={() => void decide(row.id, "rejected")}>Reject</button>
-                    <button type="button" disabled={busyId === row.id} onClick={() => void decide(row.id, "approved")}>Approve</button>
-                  </div>
-                ) : null}
-              </article>
-              );
-            })}
+      {!loading && tab === "bookings" ? (
+        <>
+          <div className="provider-booking-filters" role="group" aria-label="Filter booking requests">
+            {([
+              ["all", "All", bookings.length],
+              ["awaiting", "Awaiting decision", counts.awaiting],
+              ["payment", "Payment due", counts.payment],
+              ["confirmed", "Confirmed", counts.confirmed],
+              ["closed", "Closed", bookings.filter((row) => ["expired", "rejected", "declined"].includes(normalizedStatus(row.status))).length]
+            ] as Array<[BookingFilter, string, number]>).map(([id, label, count]) => (
+              <button key={id} type="button" className={bookingFilter === id ? "is-active" : ""} aria-pressed={bookingFilter === id} onClick={() => setBookingFilter(id)}>{label}<b>{count}</b></button>
+            ))}
+            <input aria-label="Search bookings" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customer, listing or location" />
           </div>
-        )
+          {visibleBookings.length === 0 ? (
+            <div className="provider-empty"><strong>{bookings.length ? "No bookings match these filters" : "No booking requests yet"}</strong><span>{bookings.length ? "Try another status or search term." : "New requests from customers will appear here."}</span></div>
+          ) : (
+            <div className="provider-list">
+              {visibleBookings.map((row) => {
+                const bookingStatus = normalizedStatus(row.status);
+                const awaiting = isAwaiting(bookingStatus);
+                return (
+                  <article key={row.id} data-booking-id={row.id} className="provider-card provider-booking-card">
+                    <div className="provider-booking-card__head"><div><span className="provider-booking-card__eyebrow">Booking request #{row.id}</span><strong>{row.title}</strong></div><em className={`provider-status-chip is-${bookingStatus}`}>{statusLabel(bookingStatus)}</em></div>
+                    <div className="provider-booking-card__details">
+                      <span><b>Customer</b>{row.customerName || "Customer"}{row.customerPhone ? ` · ${row.customerPhone}` : ""}</span>
+                      <span><b>Date &amp; time</b>{row.date || "Date not set"}{row.time ? ` · ${row.time}` : ""}</span>
+                      <span><b>Location</b>{row.location || "Location not set"}</span>
+                      <span><b>Booking value</b>{amountValue(row.amount) > 0 ? money(amountValue(row.amount)) : "To be confirmed"}</span>
+                    </div>
+                    {row.note ? <p className="provider-booking-card__note">{row.note}</p> : null}
+                    {awaiting ? <div className="provider-card__actions"><button type="button" className="provider-btn--danger" disabled={busyId === row.id} onClick={() => void decide(row.id, "rejected")}>Decline request</button><button type="button" disabled={busyId === row.id} onClick={() => void decide(row.id, "approved")}>{busyId === row.id ? "Updating…" : "Approve booking"}</button></div> : null}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       ) : null}
 
-      {tab === "payments" ? (
-        bookings.length === 0 ? (
-          <p>Payments for your bookings will appear here.</p>
-        ) : (
-          <div className="provider-list">
-            {bookings.map((row) => {
-              const amount = Number(String(row.amount ?? "").replace(/[^0-9.]/g, ""));
-              return (
-                <article key={row.id} className="provider-card">
-                  <strong>{row.title}</strong>
-                  <span>
-                    {row.customerName || "Customer"} · {row.date || "Date not set"}
-                  </span>
-                  <em>{amount > 0 ? `₹${Math.round(amount).toLocaleString("en-IN")}${row.rateUnit ? ` / ${row.rateUnit}` : ""}` : "Rate not set"}</em>
-                </article>
-              );
-            })}
-          </div>
-        )
+      {!loading && tab === "payments" ? (
+        <>
+          <div className="provider-section-intro"><h2>Payment activity</h2><p>Payment status is shown from each booking update.</p></div>
+          <div className="provider-payment-summary"><article><span>Confirmed and paid</span><strong>{money(paidAmount)}</strong><small>{counts.confirmed} bookings</small></article><article><span>Awaiting customer payment</span><strong>{money(dueAmount)}</strong><small>{counts.payment} bookings</small></article></div>
+          {paymentRows.length === 0 ? <div className="provider-empty"><strong>No payment activity yet</strong><span>Approved bookings and payment updates will appear here.</span></div> : (
+            <div className="provider-list">
+              {paymentRows.map((row) => {
+                const paymentStatus = normalizedStatus(row.status);
+                const paid = isConfirmed(paymentStatus);
+                return <article key={row.id} className={`provider-card provider-payment-card is-${paymentStatus}`}><div className="provider-payment-card__head"><div><span className="provider-booking-card__eyebrow">{row.customerName || "Customer"} · {row.date || "Date not set"}</span><strong>{row.title}</strong></div><em className={`provider-status-chip is-${paymentStatus}`}>{paid ? "Paid" : statusLabel(paymentStatus)}</em></div><div className="provider-payment-card__amount"><span>{row.time || "Time not set"}{row.location ? ` · ${row.location}` : ""}</span><strong>{amountValue(row.amount) > 0 ? money(amountValue(row.amount)) : "Amount pending"}</strong></div></article>;
+              })}
+            </div>
+          )}
+        </>
       ) : null}
-      {tab === "reports" ? <p>Performance and rental reports will appear here.</p> : null}
+
+      {!loading && tab === "reports" ? (
+        <>
+          <div className="provider-section-intro"><h2>Rental performance</h2><p>Summary calculated from your current rental inventory and booking records.</p></div>
+          <div className="provider-report-summary"><article><span>Inventory items</span><strong>{listings.length}</strong></article><article><span>Booking requests</span><strong>{bookings.length}</strong></article><article><span>Confirmed bookings</span><strong>{counts.confirmed}</strong></article><article><span>Confirmed value</span><strong>{money(paidAmount)}</strong></article></div>
+          {listings.length === 0 ? <div className="provider-empty"><strong>No inventory to report</strong><span>Publish a rental listing to see booking activity by item.</span><Link className="provider-btn" to="/provider/listings/new">Create a listing</Link></div> : (
+            <>
+              <section className="provider-report-chart" aria-label="Booking requests by inventory item">
+                <header><div><h3>Booking requests by item</h3><p>Compare customer interest across your rental inventory.</p></div><span>{bookings.length} total</span></header>
+                <div className="provider-report-chart__axis"><span>0 requests</span><span>{reportMaxBookings} {reportMaxBookings === 1 ? "request" : "requests"}</span></div>
+                <div className="provider-report-chart__rows">
+                  {reportRows.map((report) => (
+                    <div className="provider-report-chart__row" key={report.listing.id}>
+                      <span className="provider-report-chart__name" title={report.listing.title}>{report.listing.title}</span>
+                      <div className="provider-report-chart__track" role="img" aria-label={`${report.listing.title}: ${report.bookings} booking requests`}>
+                        <span style={{ width: `${(report.bookings / reportMaxBookings) * 100}%` }} />
+                      </div>
+                      <b>{report.bookings}</b>
+                    </div>
+                  ))}
+                </div>
+                <p className="provider-report-chart__note">Each bar represents booking requests received for that inventory item.</p>
+              </section>
+              <div className="provider-report-table-wrap"><table className="provider-report-table"><thead><tr><th>Inventory item</th><th>Listing status</th><th>Requests</th><th>Awaiting</th><th>Payment due</th><th>Paid</th><th>Paid value</th></tr></thead><tbody>{reportRows.map((report) => <tr key={report.listing.id}><td><strong>{report.listing.title}</strong><small>{report.listing.category}</small></td><td><em className={`provider-status-chip is-${String(report.listing.status).toLowerCase()}`}>{listingStatusText(report.listing.status)}</em></td><td>{report.bookings}</td><td>{report.awaiting}</td><td>{report.payment}</td><td>{report.confirmed}</td><td>{money(report.paidAmount)}</td></tr>)}</tbody></table></div>
+            </>
+          )}
+        </>
+      ) : null}
     </section>
   );
 }
