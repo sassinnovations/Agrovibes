@@ -23,7 +23,9 @@ function payuConfig() {
   const modeRaw = String(process.env.PAYU_HASH_MODE || "").trim().toLowerCase();
   // Hosted Checkout (_payment) requires plain lowercase SHA-512 hex (`v1`);
   // PayU rejects JSON {"v1","v2"} on standard _payment form submissions unless json mode is explicitly requested.
-  const hashMode = modeRaw === "json" || modeRaw === "v1v2_json" ? "dual" : "v1";
+  const hashMode = ["dual", "json", "v1v2_json"].includes(modeRaw)
+  ? "dual"
+  : "v1";
   return {
     key,
     salt,

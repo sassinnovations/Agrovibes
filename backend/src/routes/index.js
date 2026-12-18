@@ -11039,6 +11039,17 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       email,
       ...udf
     });
+    console.log("PayU hash debug:", {
+      hashMode: config.hashMode,
+      txnid: row.txnid,
+      amount: formatPayuAmount(amount),
+      productinfo,
+      firstname,
+      email,
+      udf,
+      hashType: typeof hash,
+      isJsonHash: typeof hash === "string" && hash.startsWith("{")
+    });
     const method = payuMethod(row.method);
     const callback = `${publicApiBase(req)}/api/v1/payments/payu/callback`;
     const fields = {
