@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import {
@@ -67,9 +67,9 @@ function isEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
-function minutesLeft(iso?: string | null) {
+function minutesLeft(iso?: string | null, now = Date.now()) {
   if (!iso) return null;
-  const ms = new Date(iso).getTime() - Date.now();
+  const ms = new Date(iso).getTime() - now;
   if (!Number.isFinite(ms)) return null;
   return Math.max(0, Math.ceil(ms / 60000));
 }
@@ -85,11 +85,13 @@ export function RentalsPortalPage() {
   const [mapOpen, setMapOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [bookings, setBookings] = useState<CustomerRentalBooking[]>([]);
+  const [clock, setClock] = useState(Date.now());
   const [payBusyId, setPayBusyId] = useState<number | null>(null);
   const [payError, setPayError] = useState("");
   const [payNotice, setPayNotice] = useState("");
   const profileEmail = isEmail(user?.email || "") ? String(user?.email).trim() : "";
   const [payEmail, setPayEmail] = useState(profileEmail);
+  const triggeredPayRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (profileEmail && !payEmail) setPayEmail(profileEmail);
@@ -190,11 +192,70 @@ export function RentalsPortalPage() {
     }
   };
 
-  const hasPaymentDue = bookings.some((row) => String(row.status || "").toLowerCase() === "payment_pending");
+  useEffect(() => {
+    const bookingId = Number(params.get("payBooking"));
+    if (!Number.isFinite(bookingId) || bookingId <= 0 || triggeredPayRef.current === bookingId) return;
+    const booking = bookings.find((row) => row.id === bookingId);
+    if (!booking || String(booking.status || "").toLowerCase() !== "payment_pending") return;
+    if (!isEmail(payEmail.trim())) {
+      setPayError("Add a valid email below to continue to secure payment.");
+      document.getElementById("rentals-payment-email")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    triggeredPayRef.current = bookingId;
+    void payBooking(booking);
+    // A notification link should start checkout once the matching booking and email are ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings, params, payEmail]);
+
+  const hasPaymentDue = bookings.some((row) =>
+    String(row.status || "").toLowerCase() === "payment_pending" && minutesLeft(row.paymentDueAt, clock) !== 0
+  );
+  const bookingCounts = {
+    pending: bookings.filter((row) => String(row.status || "").toLowerCase() === "held").length,
+    confirmed: bookings.filter((row) => ["confirmed", "approved"].includes(String(row.status || "").toLowerCase())).length,
+    payment: bookings.filter((row) => String(row.status || "").toLowerCase() === "payment_pending" && minutesLeft(row.paymentDueAt, clock) !== 0).length,
+    completed: bookings.filter((row) => String(row.status || "").toLowerCase() === "completed").length,
+    expired: bookings.filter((row) => {
+      const status = String(row.status || "").toLowerCase();
+      return status === "expired" || (status === "payment_pending" && minutesLeft(row.paymentDueAt, clock) === 0);
+    }).length,
+    declined: bookings.filter((row) => ["rejected", "declined"].includes(String(row.status || "").toLowerCase())).length
+  };
+
+  useEffect(() => {
+    if (!hasPaymentDue) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, [hasPaymentDue]);
 
   return (
     <section className="rentals-portal">
       <header className="rentals-top">
+        <label className="rentals-search" aria-label="Search rental categories">
+          <svg viewBox="0 0 24 24" aria-hidden>
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="m16 16 4 4" />
+          </svg>
+          <input
+            id="rentals-payment-email"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search tractors, harvesters, sprayers, land..."
+          />
+        </label>
+        <button type="button" className="rentals-portal__location" onClick={() => setMapOpen(true)}>
+          <span className="rentals-pin" aria-hidden>
+            <svg viewBox="0 0 24 24">
+              <path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z" />
+              <circle cx="12" cy="10" r="2.2" />
+            </svg>
+          </span>
+          <span>
+            <span className="rentals-portal__kicker">Your area</span>
+            <span className="rentals-portal__location-value">{location}</span>
+          </span>
+        </button>
         <Link className="rentals-cart" to={place("cart")} aria-label="Cart">
           <svg viewBox="0 0 24 24" aria-hidden>
             <path d="M6 6h15l-1.5 9h-12L5 3H2" />
@@ -202,30 +263,8 @@ export function RentalsPortalPage() {
             <circle cx="18" cy="20" r="1.4" />
           </svg>
         </Link>
+        <Link className="rentals-provider" to={journey.to}>Become a Provider</Link>
       </header>
-
-      <div className="rentals-title-row">
-        <div className="rentals-title">
-          <h1>Rentals</h1>
-          <p>Rent farm equipment, land and services near you</p>
-        </div>
-        <Link className="rentals-provider" to={journey.to}>
-          Become a Provider
-        </Link>
-      </div>
-
-      <button type="button" className="rentals-portal__location" onClick={() => setMapOpen(true)}>
-        <span className="rentals-pin" aria-hidden>
-          <svg viewBox="0 0 24 24">
-            <path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z" />
-            <circle cx="12" cy="10" r="2.2" />
-          </svg>
-        </span>
-        <span>
-          <span className="rentals-portal__kicker">Your location</span>
-          <span className="rentals-portal__location-value">{location}</span>
-        </span>
-      </button>
       <LocationMapPicker
         open={mapOpen}
         label={location === "Add location" ? "" : location}
@@ -243,41 +282,29 @@ export function RentalsPortalPage() {
 
       <Link className="rentals-hero" to={place("machinery")}>
         <img src="/rentals/hero-tractor.png" alt="" />
-        <span>
+        <span className="rentals-hero__content">
+          <small className="rentals-hero__eyebrow">Rent farm equipment</small>
           <strong>
-            Need Farm
+            Find the Right Equipment
             <br />
-            <em>Equipment?</em>
+            for <em>Your Farm</em>
           </strong>
           <small>Rent tractors, harvesters, tools and more from trusted providers near you.</small>
-          <b>Explore Rentals →</b>
+          <b>Browse Equipment <span aria-hidden>→</span></b>
+        </span>
+        <span className="rentals-hero__trust" aria-label="Rental benefits">
+          <span><b aria-hidden>✓</b> Verified Providers</span>
+          <span><b aria-hidden>↗</b> Real-time Availability</span>
+          <span><b aria-hidden>♡</b> In-app Support</span>
         </span>
       </Link>
 
-      <div className="rentals-shortcuts">
-        {SHORTCUTS.map((item) => (
-          <Link key={item.id} className="rentals-shortcut" to={place(item.id)}>
-            <ShortcutIcon name={item.icon} />
-            {item.label}
-          </Link>
-        ))}
-      </div>
-
-      <label className="rentals-search">
-        <svg viewBox="0 0 24 24" aria-hidden>
-          <circle cx="11" cy="11" r="6.5" />
-          <path d="m16 16 4 4" />
-        </svg>
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search tractors, harvesters, sprayers, land..."
-        />
-      </label>
-
-      <div className="rentals-section-head">
-        <h2>Explore Categories</h2>
-        <Link to={place("all")}>View All →</Link>
+      <div className="rentals-section-head rentals-section-head--start">
+        <div>
+          <h2>Popular equipment</h2>
+          <p>Choose a category to explore rentals near you.</p>
+        </div>
+        <Link to={place("all")}>View all <span aria-hidden>→</span></Link>
       </div>
       {cards.length === 0 ? <p className="rentals-note">No rentals match that search.</p> : null}
       <div className="rentals-photos">
@@ -293,18 +320,37 @@ export function RentalsPortalPage() {
         ))}
       </div>
 
-      <div className="rentals-confidence">
-        <strong>Book with Confidence</strong>
-        <div>
-          <span>Verified Providers</span>
-          <span>Real-time Availability</span>
-          <span>In-app Support</span>
-        </div>
+      <div className="rentals-section-head rentals-section-head--other">
+        <div><h2>More ways to rent</h2><p>Browse land, farm services, and specialist equipment.</p></div>
+      </div>
+      <div className="rentals-shortcuts">
+        {SHORTCUTS.map((item) => (
+          <Link key={item.id} className="rentals-shortcut" to={place(item.id)}>
+            <ShortcutIcon name={item.icon} />
+            {item.label}
+          </Link>
+        ))}
       </div>
 
-      <div className="rentals-section-head">
-        <h2>Your bookings</h2>
-      </div>
+      <section className="rentals-bookings" id="recent-rentals-bookings">
+        <div className="rentals-bookings__head">
+          <div className="rentals-bookings__title">
+            <span aria-hidden>▦</span>
+            <div><h2>My Bookings</h2><p>Track your current and past bookings</p></div>
+          </div>
+          <span className="rentals-bookings__total">{bookings.length} total</span>
+        </div>
+        <div className="rentals-booking-stats" aria-label="Booking status summary">
+          <div className="is-pending"><b>{bookingCounts.pending}</b><span>Awaiting approval</span></div>
+          <div className="is-confirmed"><b>{bookingCounts.confirmed}</b><span>Confirmed</span></div>
+          <div className="is-payment"><b>{bookingCounts.payment}</b><span>Payment due</span></div>
+          <div className="is-completed"><b>{bookingCounts.completed}</b><span>Completed</span></div>
+          <div className="is-expired"><b>{bookingCounts.expired}</b><span>Expired</span></div>
+          <div className="is-declined"><b>{bookingCounts.declined}</b><span>Declined</span></div>
+        </div>
+        <div className="rentals-section-head rentals-bookings__recent-head">
+          <h3>Recent bookings</h3>
+        </div>
       {payError ? <p className="rentals-error">{payError}</p> : null}
       {payNotice ? <p className="rentals-note">{payNotice}</p> : null}
       {hasPaymentDue ? (
@@ -328,30 +374,40 @@ export function RentalsPortalPage() {
         <div className="rentals-list">
           {bookings.map((booking) => {
             const status = String(booking.status || "").toLowerCase();
-            const left = minutesLeft(booking.paymentDueAt);
+            const left = minutesLeft(booking.paymentDueAt, clock);
+            const paymentExpired = status === "payment_pending" && left === 0;
+            const statusClass = paymentExpired ? "expired" : status.replace(/[^a-z0-9_-]/g, "-");
             const amount = Number(booking.amount);
             return (
-              <article key={booking.id} className="rentals-card">
-                <h3>{booking.title}</h3>
-                <p>
-                  {booking.date || "Date not set"}
-                  {booking.time ? ` · ${booking.time}` : ""}
-                  {booking.location ? ` · ${booking.location}` : ""}
-                  {` · ${bookingStatusLabel(booking.status)}`}
-                  {Number.isFinite(amount) && amount > 0 ? ` · ₹${Math.round(amount).toLocaleString("en-IN")}` : ""}
-                </p>
-                {status === "payment_pending" ? (
-                  <div className="rentals-card__row">
+              <article key={booking.id} className={`rentals-card rentals-booking-card is-${statusClass}`}>
+                <div className="rentals-booking-card__head">
+                  <h3>{booking.title}</h3>
+                  <span className="rentals-booking-card__status">
+                    {paymentExpired ? "Expired" : status === "held" ? "Awaiting approval" : bookingStatusLabel(booking.status)}
+                  </span>
+                </div>
+                <div className="rentals-booking-card__meta">
+                  <span>{booking.date || "Date not set"}{booking.time ? ` · ${booking.time}` : ""}</span>
+                  {booking.location ? <span>{booking.location}</span> : null}
+                </div>
+                {Number.isFinite(amount) && amount > 0 ? (
+                  <strong className="rentals-booking-card__amount">₹{Math.round(amount).toLocaleString("en-IN")}</strong>
+                ) : null}
+                {status === "payment_pending" && !paymentExpired ? (
+                  <div className="rentals-booking-card__payment">
+                    <span>{left != null ? `Pay within ${left} min` : "Payment is due"}</span>
                     <button type="button" disabled={payBusyId === booking.id} onClick={() => void payBooking(booking)}>
-                      {payBusyId === booking.id ? "Opening PayU…" : left != null ? `Pay now (${left} min left)` : "Pay now"}
+                      {payBusyId === booking.id ? "Opening PayU…" : "Pay now"}
                     </button>
                   </div>
                 ) : null}
+                {paymentExpired ? <p className="rentals-booking-card__expired">Payment window ended. This request has expired.</p> : null}
               </article>
             );
           })}
         </div>
       )}
+      </section>
     </section>
   );
 }

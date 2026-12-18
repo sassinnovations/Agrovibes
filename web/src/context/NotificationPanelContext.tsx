@@ -49,8 +49,9 @@ function plainExcerpt(value?: string | null) {
   const text = String(value || "").trim();
   if (!text.startsWith("{")) return text;
   try {
-    const parsed = JSON.parse(text) as { kind?: string; status?: string };
+    const parsed = JSON.parse(text) as { kind?: string; status?: string; message?: string };
     if (!parsed || typeof parsed !== "object") return "";
+    if (parsed.kind === "rental_booking") return String(parsed.message || "");
     return "";
   } catch {
     return text;

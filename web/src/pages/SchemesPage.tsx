@@ -60,7 +60,16 @@ function SchemeList() {
 
   return (
     <div className="schemes-page">
+      <div className="schemes-page__hero">
+        <p className="schemes-page__eyebrow">CROPVIBE • FARMER RESOURCES</p>
+        <h1>Schemes &amp; Support</h1>
+        <p className="schemes-page__disclaimer">
+          Find support that may fit your needs. CropVibe is not a government service, and relevance is not a guarantee of eligibility.
+        </p>
+      </div>
+
       <div className="schemes-page__search-row">
+        <span className="schemes-page__search-icon" aria-hidden="true">⌕</span>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -68,9 +77,6 @@ function SchemeList() {
           aria-label="Search schemes"
         />
         <label className="schemes-page__filter">
-          <span className="schemes-page__filter-icon" aria-hidden>
-            ▾
-          </span>
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as GovSchemeCategory | "all")}
@@ -82,13 +88,9 @@ function SchemeList() {
               </option>
             ))}
           </select>
+          <span className="schemes-page__filter-icon" aria-hidden="true">⌄</span>
         </label>
       </div>
-
-      <h1>Schemes & Support</h1>
-      <p className="schemes-page__disclaimer">
-        CropVibe is not a government service. We show likely relevance, never a guarantee of eligibility.
-      </p>
 
       <div className="schemes-page__tabs">
         {(
@@ -104,7 +106,9 @@ function SchemeList() {
             className={tab === id ? "is-active" : undefined}
             onClick={() => setTab(id)}
           >
+            <span className="schemes-page__tab-mark" aria-hidden="true">{id === "relevant" ? "✦" : id === "mine" ? "♡" : "⌕"}</span>
             {label}
+            {id === "mine" ? <span className="schemes-page__tab-count">{savedIds.length}</span> : null}
           </button>
         ))}
       </div>
@@ -120,16 +124,21 @@ function SchemeList() {
           rows.map((scheme) => (
             <article key={scheme.id} className="schemes-page__card">
               <header>
-                <h2>{scheme.name}</h2>
+                <div className="schemes-page__card-title">
+                  <span className="schemes-page__category">{scheme.categoryLabel}</span>
+                  <h2>{scheme.name}</h2>
+                </div>
                 {isSchemeLikelyRelevant(scheme, user?.locationLabel) ? (
-                  <span className="schemes-page__badge">Likely relevant</span>
+                  <span className="schemes-page__badge"><span aria-hidden="true">✦</span> Likely relevant</span>
                 ) : null}
               </header>
               <p>{scheme.summary}</p>
-              <p className="schemes-page__meta">{formatSchemeDeadline(scheme)}</p>
-              <button type="button" className="schemes-page__view" onClick={() => navigate(`/schemes/${scheme.id}`)}>
-                View details
-              </button>
+              <div className="schemes-page__card-foot">
+                <p className="schemes-page__meta"><span aria-hidden="true">◷</span> {formatSchemeDeadline(scheme)}</p>
+                <button type="button" className="schemes-page__view" onClick={() => navigate(`/schemes/${scheme.id}`)}>
+                  View details <span aria-hidden="true">→</span>
+                </button>
+              </div>
             </article>
           ))
         )}
