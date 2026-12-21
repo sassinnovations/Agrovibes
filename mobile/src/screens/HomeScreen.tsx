@@ -4368,21 +4368,14 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                     pressed ? { transform: [{ scale: 0.92 }] } : null
                   ]}
                 >
-                  <Animated.View
-                    style={[
-                      styles.homeTopTabPillDark,
-                      isActive ? styles.homeTopTabPillActiveDark : null,
-                      isSchemesTab && !isActive ? styles.homeTopTabPillSchemesDark : null
-                    ]}
-                  >
+                  <Animated.View style={styles.homeTopTabPillDark}>
                     {isSchemesTab ? (
-                      <Ionicons name="ribbon-outline" size={14} color={APP_LIME} />
+                      <Ionicons name="ribbon-outline" size={14} color="#ffffff" />
                     ) : null}
                     <Text
                       style={[
                         styles.homeTopTabTextDark,
-                        isActive ? styles.homeTopTabTextActivePillDark : null,
-                        isSchemesTab && !isActive ? styles.homeTopTabTextSchemesDark : null
+                        isActive ? styles.homeTopTabTextActivePillDark : null
                       ]}
                     >
                       {homeTabLabel(tab)}
@@ -4422,8 +4415,6 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
       const reelContentWidth = reelFrameWidth > 0 ? reelFrameWidth : windowWidth;
       const pageH = effectiveReelSlotHeight;
       const compactReelChrome = !reelImmersiveMode && pageH < 560;
-      const railIconSize = compactReelChrome ? 18 : REEL_ACTION_ICON;
-      const railLikeIconSize = compactReelChrome ? 19 : REEL_ACTION_ICON_LIKE;
       const isActiveVideo = Number(playingPostId) === Number(post.id) && !!post.videoUrl;
       const shouldPlayReel = isActiveVideo && canPlayReelFeed && !reelUserPaused;
       const nearActive =
@@ -4532,15 +4523,10 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                 )}
                 {reelUserPaused && isActiveVideo ? (
                   <View style={styles.reelPauseOverlay} pointerEvents="none">
-                    <View style={styles.reelPauseGlassCircle}>
-                      <Ionicons name="play" size={32} color={APP_LIME} style={styles.reelPausePlayIcon} />
-                    </View>
                     {isReelMuted ? (
-                      <View style={styles.reelPauseMutedPill}>
-                        <Ionicons name="volume-mute" size={14} color="#fff" />
-                        <Text style={styles.reelPauseMutedText}>Muted</Text>
-                      </View>
+                      <Ionicons name="volume-mute" size={24} color="#fff" style={styles.reelPauseMuteIcon} />
                     ) : null}
+                    <Ionicons name="play" size={48} color="#fff" />
                   </View>
                 ) : null}
               </View>
@@ -4674,49 +4660,37 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
           <View
             style={[
               styles.reelTopOverlay,
-              { top: statusSafeTop + 12, paddingLeft: reelImmersiveMode ? 56 : 14 }
+              { top: statusSafeTop + 12 }
             ]}
             pointerEvents="box-none"
           >
-            <View style={styles.reelTopBadge} pointerEvents="none">
-              <Ionicons
-                name={post.videoUrl ? "videocam" : isCarousel ? "images" : "leaf"}
-                size={12}
-                color={APP_LIME}
-              />
-              <Text style={styles.reelTopBadgeText}>
-                {post.videoUrl
-                  ? "REEL"
-                  : isCarousel
-                    ? `${(carouselPageByPostId[post.id] ?? 0) + 1}/${gallery.length}`
-                    : "FEED"}
-              </Text>
-            </View>
             <View style={styles.reelTopActions} pointerEvents="auto">
               {showVolumeControl ? (
                 <Pressable
-                  style={styles.reelTopGlassBtn}
+                  style={styles.reelTopIconBtn}
                   onPress={() => setIsReelMuted((v) => !v)}
+                  hitSlop={10}
                   accessibilityRole="button"
                   accessibilityLabel={isReelMuted ? "Unmute reel" : "Mute reel"}
                 >
                   <Ionicons
                     name={isReelMuted ? "volume-mute" : "volume-high"}
-                    size={17}
+                    size={22}
                     color={isReelMuted ? "#fff" : APP_LIME}
                   />
                 </Pressable>
               ) : null}
               <Pressable
-                style={[styles.reelTopGlassBtn, post.viewerHasSaved ? styles.reelTopGlassBtnActive : null]}
+                style={styles.reelTopIconBtn}
                 onPress={() => void togglePostSave(post)}
                 disabled={!!saveBusyByPostId[post.id]}
+                hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={post.viewerHasSaved ? "Unsave reel" : "Save reel"}
               >
                 <Ionicons
                   name={post.viewerHasSaved ? "bookmark" : "bookmark-outline"}
-                  size={17}
+                  size={22}
                   color={post.viewerHasSaved ? APP_LIME : "#fff"}
                 />
               </Pressable>
@@ -4820,11 +4794,6 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
             <View style={[styles.reelActionsCol, compactReelChrome ? styles.reelActionsColCompact : null]} pointerEvents="auto">
               <View style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}>
                 <Pressable
-                  style={[
-                    styles.reelActionGlassBtn,
-                    compactReelChrome ? styles.reelActionGlassBtnCompact : null,
-                    post.viewerHasLiked ? styles.reelActionGlassBtnActive : null
-                  ]}
                   onPress={() => {
                     const liked = !!(postLikedByIdRef.current[post.id] ?? post.viewerHasLiked);
                     if (!liked) triggerReelLikeBurst(post.id);
@@ -4837,7 +4806,7 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
                 >
                   <Ionicons
                     name={post.viewerHasLiked ? "heart" : "heart-outline"}
-                    size={railLikeIconSize}
+                    size={compactReelChrome ? 23 : 26}
                     color={post.viewerHasLiked ? likeActiveColor : REEL_LIKE_COLOR}
                   />
                 </Pressable>
@@ -4855,41 +4824,32 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
               </View>
               <Pressable
                 style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}
+                hitSlop={8}
                 onPress={() => openCommentsForPost(post)}
               >
-                <View style={[styles.reelActionGlassBtn, compactReelChrome ? styles.reelActionGlassBtnCompact : null]}>
-                  <Ionicons name="chatbubble-outline" size={railIconSize} color="#fff" />
-                </View>
+                <Ionicons name="chatbubble-outline" size={compactReelChrome ? 21 : 24} color="#fff" />
                 <Text style={styles.reelActionCount}>{shownCommentsCount}</Text>
               </Pressable>
               <Pressable
                 style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}
+                hitSlop={8}
                 onPress={() => setSharePost(post)}
               >
-                <View style={[styles.reelActionGlassBtn, compactReelChrome ? styles.reelActionGlassBtnCompact : null]}>
-                  <Ionicons name="paper-plane-outline" size={railIconSize} color="#fff" />
-                </View>
+                <Ionicons name="paper-plane-outline" size={compactReelChrome ? 21 : 23} color="#fff" />
               </Pressable>
               {!isOwnPost ? (
                 <Pressable
                   style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}
+                  hitSlop={8}
                   onPress={() => setRepostPost(post)}
                   accessibilityRole="button"
                   accessibilityLabel={post.viewerHasReshared ? t("removeRepost") : t("repost")}
                 >
-                  <View
-                    style={[
-                      styles.reelActionGlassBtn,
-                      compactReelChrome ? styles.reelActionGlassBtnCompact : null,
-                      post.viewerHasReshared ? styles.reelActionGlassBtnActive : null
-                    ]}
-                  >
-                    <Ionicons
-                      name={post.viewerHasReshared ? "repeat" : "repeat-outline"}
-                      size={railIconSize + 1}
-                      color={post.viewerHasReshared ? APP_LIME : "#fff"}
-                    />
-                  </View>
+                  <Ionicons
+                    name={post.viewerHasReshared ? "repeat" : "repeat-outline"}
+                    size={compactReelChrome ? 23 : 25}
+                    color={post.viewerHasReshared ? APP_LIME : "#fff"}
+                  />
                   <Text style={[styles.reelActionCount, post.viewerHasReshared ? styles.reelActionCountLiked : null]}>
                     {shownRepostsCount}
                   </Text>
@@ -4897,11 +4857,10 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
               ) : null}
               <Pressable
                 style={[styles.reelActionItem, compactReelChrome ? styles.reelActionItemCompact : null]}
+                hitSlop={8}
                 onPress={() => setActiveReelOptionsPost(post)}
               >
-                <View style={[styles.reelActionGlassBtn, compactReelChrome ? styles.reelActionGlassBtnCompact : null]}>
-                  <Ionicons name="ellipsis-horizontal" size={railIconSize} color="#fff" />
-                </View>
+                <Ionicons name="ellipsis-horizontal" size={compactReelChrome ? 21 : 23} color="#fff" />
               </Pressable>
               {thumbUri ? (
                 <Image source={{ uri: thumbUri }} style={[styles.reelDiscThumb, compactReelChrome ? styles.reelDiscThumbCompact : null]} />
@@ -5427,7 +5386,7 @@ export function HomeScreen({ refreshToken = 0, onOpenCreate, takePendingFeedPost
               <DeactivatedContentPlaceholder featureLabel="reels and posts" />
             ) : (
             <View
-              style={[styles.reelFrame, !reelImmersiveMode ? styles.reelFrameCard : null]}
+              style={styles.reelFrame}
               onLayout={(e) => {
                 const { width, height } = e.nativeEvent.layout;
                 if (!(width > 0 && height > 0)) return;
@@ -6268,14 +6227,6 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     backgroundColor: APP_DARK_BG
   },
-  reelFrameCard: {
-    marginHorizontal: 8,
-    marginTop: 6,
-    marginBottom: 6,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: "rgba(201, 255, 53, 0.18)"
-  },
   reelFramePlaceholder: { flex: 1, backgroundColor: APP_DARK_BG },
   reelFrameList: { flex: 1 },
   reelPage: {
@@ -6409,44 +6360,18 @@ const styles = StyleSheet.create({
     zIndex: 18,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "flex-end",
     paddingRight: 14
-  },
-  reelTopBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(14, 18, 15, 0.64)",
-    borderWidth: 1,
-    borderColor: "rgba(201, 255, 53, 0.34)",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999
-  },
-  reelTopBadgeText: {
-    color: "#f4fbe8",
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.9
   },
   reelTopActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8
+    gap: 14
   },
-  reelTopGlassBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(14, 18, 15, 0.64)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.18)",
+  reelTopIconBtn: {
     alignItems: "center",
-    justifyContent: "center"
-  },
-  reelTopGlassBtnActive: {
-    borderColor: "rgba(201, 255, 53, 0.6)",
-    backgroundColor: "rgba(201, 255, 53, 0.16)"
+    justifyContent: "center",
+    padding: 4
   },
   reelOverlayWrap: {
     position: "absolute",
@@ -6676,30 +6601,11 @@ const styles = StyleSheet.create({
   homeTopTabPressablePressed: { opacity: 0.85 },
   homeTopTabPillDark: {
     height: 32,
-    paddingHorizontal: 16,
-    borderRadius: 999,
+    paddingHorizontal: 14,
     flexDirection: "row",
-    gap: 6,
+    gap: 5,
     alignItems: "center",
     justifyContent: "center"
-  },
-  homeTopTabPillSchemesDark: {
-    backgroundColor: "rgba(201, 255, 53, 0.08)",
-    borderWidth: 1,
-    borderColor: "rgba(201, 255, 53, 0.24)"
-  },
-  homeTopTabPillActiveDark: {
-    minWidth: 86,
-    height: 32,
-    paddingTop: 7,
-    paddingBottom: 7,
-    paddingLeft: 20,
-    paddingRight: 20,
-    borderRadius: 999,
-    backgroundColor: "rgba(201, 255, 53, 0.14)",
-    borderWidth: 1,
-    borderColor: "rgba(201, 255, 53, 0.45)",
-    overflow: "hidden"
   },
   homeTopTabTextDark: {
     fontSize: 14,
@@ -6707,10 +6613,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     lineHeight: 16,
     textAlign: "center"
-  },
-  homeTopTabTextSchemesDark: {
-    color: APP_LIME,
-    fontWeight: "700"
   },
   homeTopTabTextActivePillDark: { color: "#C9FF35", fontWeight: "700", lineHeight: 16, textAlign: "center" },
   feedBottomDark: { backgroundColor: APP_DARK_BG, paddingTop: 4 },
