@@ -163,8 +163,14 @@ function assertPayuSecrets(config) {
   if (!config.key || !config.salt) {
     return "PayU is not configured. Set PAYU_MERCHANT_KEY and PAYU_MERCHANT_SALT.";
   }
+  if (config.salt.includes("*")) {
+    return "PAYU_MERCHANT_SALT contains '*' characters (a masked value). Click Show / Copy Salt in PayU Dashboard → Developers → API Keys and paste the unmasked 32-character Salt.";
+  }
   if (config.saltLen !== 32 && config.saltLen !== 64) {
     return `PAYU_MERCHANT_SALT length is ${config.saltLen}; PayU Salt (v1) must be exactly 32 characters. Use Copy Salt from PayU Dashboard → Developers → API Keys.`;
+  }
+  if (config.hashMode === "dual" && config.saltV2 && config.saltV2.includes("*")) {
+    return "PAYU_MERCHANT_SALT_V2 contains '*' characters (a masked value). Paste the unmasked Salt or leave PAYU_MERCHANT_SALT_V2 empty.";
   }
   if (config.hashMode === "dual" && config.saltV2 && config.saltV2Len !== 32 && config.saltV2Len !== 64) {
     return `PAYU_MERCHANT_SALT_V2 length is ${config.saltV2Len}; expected 32 characters.`;
