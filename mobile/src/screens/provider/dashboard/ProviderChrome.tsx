@@ -120,10 +120,6 @@ const styles = StyleSheet.create({
   bellBtn: {
     width: 36,
     height: 36,
-    borderRadius: 18,
-    backgroundColor: "#212621",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
     alignItems: "center",
     justifyContent: "center"
   },

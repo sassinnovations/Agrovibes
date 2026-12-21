@@ -30,13 +30,11 @@ const TAB_ICON_SIZE = 24;
 
 function TabChatIcon({ focused }: { focused: boolean }) {
   return (
-    <View style={[styles.chatIconPill, focused ? styles.chatIconPillActive : styles.chatIconPillIdle]}>
-      <Ionicons
-        name={focused ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"}
-        size={19}
-        color={focused ? "#121412" : "#e2eae5"}
-      />
-    </View>
+    <Ionicons
+      name={focused ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"}
+      size={TAB_ICON_SIZE}
+      color={focused ? BRAND_ACCENT : MUTED}
+    />
   );
 }
 
@@ -420,30 +418,10 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   tabIconBox: {
-    minWidth: TAB_ICON_SIZE,
-    height: 28,
+    width: TAB_ICON_SIZE,
+    height: TAB_ICON_SIZE,
     alignItems: "center",
     justifyContent: "center"
-  },
-  chatIconPill: {
-    width: 38,
-    height: 28,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1
-  },
-  chatIconPillActive: {
-    backgroundColor: BRAND_ACCENT,
-    borderColor: BRAND_ACCENT,
-    shadowColor: BRAND_ACCENT,
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 }
-  },
-  chatIconPillIdle: {
-    backgroundColor: "rgba(255,255,255,0.06)",
-    borderColor: "rgba(255,255,255,0.12)"
   },
   logoIconBox: {
     width: 66,
