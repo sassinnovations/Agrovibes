@@ -977,9 +977,23 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     return note || "Provider application update";
   };
 
+  const extractRentalMessageText = useCallback((rawText: string) => {
+    const clean = String(rawText || "").trim();
+    if (!clean) return "";
+    if (clean.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(clean) as { message?: string; text?: string; title?: string };
+        return String(parsed?.message || parsed?.text || parsed?.title || "").trim();
+      } catch {
+        return "";
+      }
+    }
+    return clean;
+  }, []);
+
   const isRentalKind = useCallback((kind: string, n?: any) => {
     const k = String(kind || "").toLowerCase();
-    const note = String(n?.commentExcerpt || "");
+    const note = extractRentalMessageText(String(n?.commentExcerpt || ""));
     return (
       k.startsWith("rental_") ||
       k.includes("listing") ||
@@ -988,7 +1002,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
         note
       )
     );
-  }, []);
+  }, [extractRentalMessageText]);
 
   const isSystemAlertKind = useCallback(
     (kind: string, n?: any) => {
@@ -1039,7 +1053,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
           params: { focusBookings: true; focusTitle?: string; navNonce: number };
         } => {
       const k = String(kind || "").toLowerCase();
-      const noteRaw = String(n?.commentExcerpt || "");
+      const noteRaw = extractRentalMessageText(String(n?.commentExcerpt || ""));
       const note = noteRaw.toLowerCase();
       if (
         k.startsWith("rental_listing_") ||
@@ -1089,7 +1103,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
 
   const liveStartLabel = (n: any) => {
     const type = String(n?.type || "");
-    const note = String(n.commentExcerpt || "").trim();
+    const note = extractRentalMessageText(String(n.commentExcerpt || ""));
     if (isRentalKind(type, n)) {
       return note || "Rental update";
     }

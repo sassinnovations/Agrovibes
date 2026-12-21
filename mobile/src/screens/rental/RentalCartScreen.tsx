@@ -31,7 +31,7 @@ const PAYMENT_METHODS = [
   { id: "upi", title: "UPI", subtitle: "Google Pay, PhonePe, Paytm, BHIM", popular: true, marks: ["Paytm", "GPay", "PhonePe", "BHIM"] },
   { id: "card", title: "Credit / Debit Cards", subtitle: "Visa, Mastercard, RuPay", popular: false, marks: ["VISA", "MC", "RuPay"] },
   { id: "netbanking", title: "Net Banking", subtitle: "Major Indian banks", popular: false, marks: ["SBI", "HDFC", "ICICI"] },
-  { id: "wallet", title: "Wallets", subtitle: "Supported wallets, subject to gateway availability", popular: false, marks: ["Paytm", "UPI"] }
+  { id: "wallet", title: "Wallets", subtitle: "Supported wallets, subject to gateway availability", popular: false, marks: ["Paytm", "PhonePe", "Amazon"] }
 ] as const;
 const GREEN = "#178a45";
 const RED = "#e23b3b";
@@ -205,18 +205,22 @@ export function RentalCartScreen() {
           <Ionicons name="chevron-back" size={20} color={APP_TEXT} />
         </Pressable>
         <Text style={styles.headerTitle}>{t("rentalsCartTitle")}</Text>
-        <Pressable
-          style={styles.roundBtn}
-          onPress={() => {
-            void clearRentalCart().then(() => {
-              setLines([]);
-              setDone(false);
-            });
-          }}
-          accessibilityLabel="Clear all cart items"
-        >
-          <Ionicons name="trash-outline" size={18} color={APP_TEXT} />
-        </Pressable>
+        {lines.length > 0 ? (
+          <Pressable
+            style={styles.roundBtn}
+            onPress={() => {
+              void clearRentalCart().then(() => {
+                setLines([]);
+                setDone(false);
+              });
+            }}
+            accessibilityLabel="Clear all cart items"
+          >
+            <Ionicons name="trash-outline" size={18} color={APP_TEXT} />
+          </Pressable>
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
       </View>
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
@@ -228,7 +232,10 @@ export function RentalCartScreen() {
             </View>
             <Text style={styles.emptyTitle}>{t("rentalsCartEmptyTitle")}</Text>
             <Text style={styles.empty}>{t("rentalsCartEmptySub")}</Text>
-            <Pressable style={styles.browseBtn} onPress={() => navigation.goBack()}>
+            <Pressable
+              style={styles.browseBtn}
+              onPress={() => navigation.navigate("Main", { screen: "Search" })}
+            >
               <Text style={styles.browseBtnText}>{t("rentalsCartBrowseBtn")}</Text>
             </Pressable>
           </View>
@@ -366,18 +373,17 @@ export function RentalCartScreen() {
                     <Text style={styles.payName}>{method.title}</Text>
                     <Text style={styles.payHint}>{method.subtitle}</Text>
                   </View>
-                  {method.popular ? (
-                    <Text style={styles.payPopular}>Popular</Text>
-                  ) : (
+                  <View style={styles.payRightGroup}>
+                    {method.popular ? <Text style={styles.payPopular}>Popular</Text> : null}
                     <View style={[styles.payRadio, selected ? styles.payRadioOn : null]} />
-                  )}
+                  </View>
                 </Pressable>
               );
             })}
 
             <Text style={styles.disclaimer}>
               <Text style={styles.disclaimerStar}>*Disclaimer{"\n"}</Text>
-              Once you click the "proceed to checkout" button, you can not change date, time & location.
+              Once you click "Pay &amp; create booking", you cannot change date, time &amp; location.
             </Text>
             {error ? <Text style={styles.error}>{error}</Text> : null}
           </>
@@ -665,6 +671,8 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     overflow: "hidden"
   },
+  headerSpacer: { width: 38, height: 38 },
+  payRightGroup: { flexDirection: "row", alignItems: "center", gap: 8 },
   payRadio: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: "#6b7280" },
   payRadioOn: { borderColor: APP_LIME, backgroundColor: APP_LIME },
   disclaimer: { color: "#fca5a5", fontSize: 13, lineHeight: 18, marginTop: 16 },
