@@ -11097,11 +11097,12 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
     const debug = !config.live
       ? `<p style="margin-top:20px;font-size:12px;color:#888">test · action=${escapeAttr(config.action)} · key=${escapeAttr(config.key)} · saltLen=${config.saltLen} · mode=${escapeAttr(config.hashMode)} · amount=${escapeAttr(amount)} · txnid=${escapeAttr(row.txnid)} · hash=${escapeAttr(hashPreview)}…</p>`
       : "";
-    // Helmet CSP blocks inline scripts by default, which left this page stuck on "Opening…".
+    // Helmet CSP blocks inline scripts by default, and Chrome enforces form-action on 302 redirect hops
+    // (PayU redirects valid _payment POSTs to other PayU/PayUBiz HTTPS hosts), so allow HTTPS form redirects.
     res.set({
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action https://test.payu.in https://secure.payu.in; base-uri 'none'"
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action https:; base-uri 'none'"
     });
     res.send(`<!DOCTYPE html>
 <html lang="en">
