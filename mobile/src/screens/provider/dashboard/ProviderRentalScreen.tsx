@@ -16,6 +16,7 @@ import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { LinearGradient } from "expo-linear-gradient";
 import { ProviderChromeHeader } from "./ProviderChrome";
+import { formatProviderRate, providerCoverFor } from "./providerAssets";
 import type { ProviderTabParamList } from "../../../navigation/ProviderAppNavigator";
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../../theme/appColors";
 import { useAuth } from "../../../auth/AuthContext";
@@ -29,29 +30,8 @@ import {
   type ProviderListingRecord
 } from "../../../services/providerWorkflow";
 
-const COVER_TRACTOR = require("../../../../assets/market/tractor-rental.png");
-const COVER_EQUIPMENT = require("../../../../assets/market/new-equiptment.png");
-const COVER_USED = require("../../../../assets/market/used-refurbished.png");
-const COVER_DRONE = require("../../../../assets/market/drone-spraying.png");
-const COVER_OPERATOR = require("../../../../assets/market/make_your_operator.png");
-const COVER_CREW = require("../../../../assets/market/Book _a_ service.png");
-const COVER_SOIL = require("../../../../assets/market/soiltest-kit.png");
-const COVER_CROP = require("../../../../assets/market/crop.png");
-const COVER_STORE = require("../../../../assets/market/greenhouse.png");
-
-function coverFor(title: string, category: string, imageUri?: string): ImageSourcePropType {
-  if (imageUri) return { uri: imageUri };
-  const text = `${title} ${category}`.toLowerCase();
-  if (text.includes("drone")) return COVER_DRONE;
-  if (text.includes("driver") || text.includes("operator")) return COVER_OPERATOR;
-  if (text.includes("labo") || text.includes("crew")) return COVER_CREW;
-  if (text.includes("soil")) return COVER_SOIL;
-  if (text.includes("transplant") || text.includes("paddy") || text.includes("land")) return COVER_CROP;
-  if (text.includes("warehouse") || text.includes("storage")) return COVER_STORE;
-  if (text.includes("used")) return COVER_USED;
-  if (text.includes("pump") || text.includes("tool") || text.includes("equipment") || text.includes("rotavat") || text.includes("sprayer")) return COVER_EQUIPMENT;
-  return COVER_TRACTOR;
-}
+const coverFor = providerCoverFor;
+const moneyLabel = formatProviderRate;
 
 const BG = "#121412";
 const CARD = "#1B1F1B";
@@ -60,34 +40,20 @@ const HAIRLINE = "rgba(255,255,255,0.08)";
 type RentalTab = "inventory" | "bookings" | "payments" | "reports";
 type BookingStatusCategory = "Pending" | "Confirmed" | "Completed" | "Cancelled";
 type BookingStatusFilter = "All" | BookingStatusCategory;
-type InventoryFilterKey = "listingType" | "status" | "location";
-
-type FilterConfigItem<K extends string> = {
-  key: K;
-  label: string;
-  options: readonly string[];
-};
 
 const RENTAL_TABS: Array<{
   id: RentalTab;
   label: string;
-  icon: ImageSourcePropType;
+  icon: keyof typeof Ionicons.glyphMap;
+  activeIcon: keyof typeof Ionicons.glyphMap;
 }> = [
-  { id: "inventory", label: "Inventory", icon: require("../../../../assets/provider/rental/inventory.png") },
-  { id: "bookings", label: "Bookings", icon: require("../../../../assets/provider/rental/bookings.png") },
-  { id: "payments", label: "Payments", icon: require("../../../../assets/provider/rental/payments.png") },
-  { id: "reports", label: "Reports", icon: require("../../../../assets/provider/rental/reports.png") }
+  { id: "inventory", label: "Inventory", icon: "cube-outline", activeIcon: "cube" },
+  { id: "bookings", label: "Bookings", icon: "calendar-outline", activeIcon: "calendar" },
+  { id: "payments", label: "Payments", icon: "wallet-outline", activeIcon: "wallet" },
+  { id: "reports", label: "Reports", icon: "bar-chart-outline", activeIcon: "bar-chart" }
 ];
 
 const LISTING_TYPE_OPTIONS = ["All", "Equipment", "Machinery", "Drivers", "Labors", "Land", "Warehouse"] as const;
-const STATUS_OPTIONS = ["All", "Available", "Waiting for approval", "Rejected", "Booked", "Under Maintenance", "Inactive"] as const;
-const LOCATION_OPTIONS = ["All", "Hyderabad", "Vijayawada", "Guntur", "Warangal"] as const;
-
-const INVENTORY_FILTER_CONFIG: Array<FilterConfigItem<InventoryFilterKey>> = [
-  { key: "listingType", label: "Listing Type", options: LISTING_TYPE_OPTIONS },
-  { key: "status", label: "Status", options: STATUS_OPTIONS },
-  { key: "location", label: "Location", options: LOCATION_OPTIONS }
-];
 
 const BOOKING_TYPE_OPTIONS = ["All", "Equipment", "Machinery", "Drivers", "Labors", "Land", "Warehouse"] as const;
 const BOOKING_STATUS_TABS: ReadonlyArray<{
@@ -142,8 +108,6 @@ type Booking = {
   amount?: number;
   rateUnit?: string;
 };
-type InventoryFilters = Record<InventoryFilterKey, string>;
-
 function RentalTabBar({
   active,
   pendingCount,
@@ -166,10 +130,10 @@ function RentalTabBar({
             accessibilityState={{ selected }}
           >
             <View style={styles.tabIconWrap}>
-              <Image
-                source={tab.icon}
-                style={[styles.tabIcon, { tintColor: selected ? APP_LIME : APP_TEXT }]}
-                resizeMode="contain"
+              <Ionicons
+                name={selected ? tab.activeIcon : tab.icon}
+                size={20}
+                color={selected ? APP_LIME : "#b9c4bd"}
               />
               {tab.id === "bookings" && pendingCount > 0 ? (
                 <View style={styles.tabBadge}>
@@ -188,102 +152,11 @@ function RentalTabBar({
   );
 }
 
-function FilterDropdown({
-  label,
-  value,
-  options,
-  open,
-  onToggle,
-  onSelect
-}: {
-  label: string;
-  value: string;
-  options: readonly string[];
-  open: boolean;
-  onToggle: () => void;
-  onSelect: (val: string) => void;
-}) {
-  const display = value === "All" ? label : value;
-
-  return (
-    <View style={styles.filterWrap}>
-      <Pressable style={[styles.filterChip, open && styles.filterChipOpen]} onPress={onToggle}>
-        <Text style={[styles.filterText, open && styles.filterTextOpen]} numberOfLines={1}>
-          {display}
-        </Text>
-        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={14} color={open ? APP_LIME : APP_TEXT_MUTED} />
-      </Pressable>
-      {open ? (
-        <View style={styles.filterMenu}>
-          {options.map((opt, index) => {
-            const selected = value === opt;
-            return (
-              <Pressable
-                key={opt}
-                style={[styles.filterOption, index === options.length - 1 && styles.filterOptionLast]}
-                onPress={() => onSelect(opt)}
-              >
-                <Text style={styles.filterOptionText}>{opt}</Text>
-                <View style={[styles.radio, selected && styles.radioOn]}>
-                  {selected ? <View style={styles.radioDot} /> : null}
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-function FilterRow<K extends string>({
-  config,
-  filters,
-  openFilter,
-  onToggle,
-  onSelect
-}: {
-  config: Array<FilterConfigItem<K>>;
-  filters: Record<K, string>;
-  openFilter: K | null;
-  onToggle: (key: K) => void;
-  onSelect: (key: K, value: string) => void;
-}) {
-  return (
-    <View style={styles.filterRow}>
-      {config.map((filter) => (
-        <FilterDropdown
-          key={filter.key}
-          label={filter.label}
-          value={filters[filter.key]}
-          options={filter.options}
-          open={openFilter === filter.key}
-          onToggle={() => onToggle(filter.key)}
-          onSelect={(val) => onSelect(filter.key, val)}
-        />
-      ))}
-    </View>
-  );
-}
-
 function CustomerDetailRow({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.detailRow}>
       <Text style={styles.detailLabel}>{label}</Text>
       <Text style={styles.detailValue}>{value}</Text>
-    </View>
-  );
-}
-
-function DetailSection({ title, items }: { title: string; items: readonly string[] }) {
-  return (
-    <View style={styles.detailSection}>
-      <Text style={styles.detailSectionTitle}>{title}</Text>
-      {items.map((item) => (
-        <Text key={item} style={styles.detailBullet}>
-          • {item}
-        </Text>
-      ))}
     </View>
   );
 }
@@ -384,117 +257,101 @@ function InventoryListingCard({
 
   return (
     <View style={styles.invCard}>
-      <View style={styles.invHeroWrap}>
+      <View style={styles.invRow}>
         <Image
           source={coverFor(listing.title, listing.category, listing.imageUri)}
-          style={styles.invHeroImage}
+          style={styles.invThumb}
           resizeMode="cover"
         />
-        <LinearGradient
-          colors={["rgba(12,16,13,0.18)", "rgba(12,16,13,0.38)", "rgba(12,16,13,0.94)"]}
-          locations={[0, 0.45, 1]}
-          style={styles.invHeroScrim}
-        />
-
-        <View style={styles.invHeroTopRow}>
-          <View style={styles.invTypePill}>
-            <Ionicons name={inventoryTypeIcon(listing.listingType)} size={12} color={APP_LIME} />
-            <Text style={styles.invTypePillText}>{listing.listingType}</Text>
-          </View>
-          <View style={[styles.invStatusPill, { backgroundColor: statusTone.bg, borderColor: statusTone.border }]}>
-            <Ionicons name={statusTone.icon} size={12} color={statusTone.text} />
-            <Text style={[styles.invStatusPillText, { color: statusTone.text }]}>{statusTone.label}</Text>
-          </View>
-        </View>
-
-        <View style={styles.invHeroBottomRow}>
-          <View style={styles.invHeroTitleCopy}>
-            <Text style={styles.invCardTitle} numberOfLines={2}>
+        <View style={styles.invRowCopy}>
+          <View style={styles.invRowTop}>
+            <Text style={styles.invCardTitle} numberOfLines={1}>
               {listing.title}
             </Text>
-            <View style={styles.invHeroSubRow}>
-              <Ionicons name="layers-outline" size={12} color="#b7d4c0" />
-              <Text style={styles.invHeroSubText} numberOfLines={1}>
-                {listing.category} · {channelLabel}
+            <View style={[styles.invStatusPill, { backgroundColor: statusTone.bg, borderColor: statusTone.border }]}>
+              <View style={[styles.invStatusDot, { backgroundColor: statusTone.text }]} />
+              <Text style={[styles.invStatusPillText, { color: statusTone.text }]}>
+                {listing.status === "Available" ? "Live" : listing.status === "Rejected" ? "Fix" : "Pending"}
               </Text>
             </View>
           </View>
-          <View style={styles.invPricePill}>
-            <Text style={styles.invPriceText}>{rateText}</Text>
-          </View>
-        </View>
-      </View>
 
-      <View style={styles.invCardBody}>
-        <View style={styles.invSpecStrip}>
-          <View style={styles.invSpecPill}>
-            <Ionicons name="pricetag-outline" size={13} color={APP_LIME} />
-            <Text style={styles.invSpecText} numberOfLines={1}>{listing.category}</Text>
-          </View>
-          <View style={styles.invSpecPill}>
-            <Ionicons name="radio-button-on" size={11} color={statusTone.text} />
-            <Text style={styles.invSpecText} numberOfLines={1}>{listing.status}</Text>
-          </View>
-        </View>
-
-        {detailsOpen ? (
-          <View style={styles.invDetailsBox}>
-            <CustomerDetailRow label="Category" value={listing.category} />
-            <CustomerDetailRow label="Channel" value={channelLabel} />
-            <CustomerDetailRow label="Pricing" value={rateText} />
-            <CustomerDetailRow label="Status" value={listing.status} />
-          </View>
-        ) : null}
-
-        <Pressable style={styles.invDetailsToggle} onPress={() => setDetailsOpen((v) => !v)}>
-          <Text style={styles.invDetailsToggleText}>
-            {detailsOpen ? "Hide Specifications" : "View Specifications"}
+          <Text style={styles.invCardSub} numberOfLines={1}>
+            {listing.category} · {channelLabel}
           </Text>
-          <Ionicons name={detailsOpen ? "chevron-up" : "chevron-down"} size={15} color={APP_LIME} />
-        </Pressable>
 
-        {editing ? (
-          <View style={styles.invEditPanel}>
-            <Text style={styles.invEditFieldLabel}>Asset Name</Text>
-            <TextInput
-              style={styles.editInput}
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Listing name"
-              placeholderTextColor={APP_TEXT_MUTED}
-            />
-            <Text style={styles.invEditFieldLabel}>Rate (₹ per {listing.rateUnit || "Day"})</Text>
-            <TextInput
-              style={styles.editInput}
-              value={rate}
-              onChangeText={setRate}
-              placeholder="Daily rate"
-              placeholderTextColor={APP_TEXT_MUTED}
-              keyboardType="decimal-pad"
-            />
-            <View style={styles.cardActions}>
-              <Pressable style={styles.invDeleteBtn} onPress={() => setEditing(false)} disabled={busy}>
-                <Text style={styles.invCancelBtnText}>Cancel</Text>
+          <View style={styles.invRowBottom}>
+            <Text style={styles.invPriceText}>{rateText}</Text>
+            <View style={styles.invActionIcons}>
+              <Pressable
+                style={styles.invSmallBtn}
+                onPress={() => setDetailsOpen((v) => !v)}
+                hitSlop={6}
+                accessibilityLabel={`Details for ${listing.title}`}
+              >
+                <Ionicons name={detailsOpen ? "chevron-up" : "information-circle-outline"} size={15} color={APP_TEXT_MUTED} />
               </Pressable>
-              <Pressable style={styles.invPrimaryBtn} onPress={() => void save()} disabled={busy}>
-                <Ionicons name="checkmark" size={15} color={APP_TEXT_ON_LIME} />
-                <Text style={styles.invPrimaryBtnText}>{busy ? "Saving…" : "Save Changes"}</Text>
+              <Pressable
+                style={styles.invEditChip}
+                onPress={() => setEditing((v) => !v)}
+                hitSlop={6}
+                accessibilityLabel={`Edit ${listing.title}`}
+              >
+                <Ionicons name="create-outline" size={14} color={APP_LIME} />
+                <Text style={styles.invEditChipText}>Edit</Text>
+              </Pressable>
+              <Pressable
+                style={styles.invDelIconBtn}
+                onPress={remove}
+                hitSlop={6}
+                accessibilityLabel={`Delete ${listing.title}`}
+              >
+                <Ionicons name="trash-outline" size={15} color="#fca5a5" />
               </Pressable>
             </View>
           </View>
-        ) : (
+        </View>
+      </View>
+
+      {detailsOpen ? (
+        <View style={styles.invDetailsBox}>
+          <CustomerDetailRow label="Category" value={listing.category} />
+          <CustomerDetailRow label="Channel" value={channelLabel} />
+          <CustomerDetailRow label="Pricing" value={rateText} />
+          <CustomerDetailRow label="Status" value={listing.status} />
+        </View>
+      ) : null}
+
+      {editing ? (
+        <View style={styles.invEditPanel}>
+          <Text style={styles.invEditFieldLabel}>Asset Name</Text>
+          <TextInput
+            style={styles.editInput}
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Listing name"
+            placeholderTextColor={APP_TEXT_MUTED}
+          />
+          <Text style={styles.invEditFieldLabel}>Rate (₹ per {listing.rateUnit || "Day"})</Text>
+          <TextInput
+            style={styles.editInput}
+            value={rate}
+            onChangeText={setRate}
+            placeholder="Daily rate"
+            placeholderTextColor={APP_TEXT_MUTED}
+            keyboardType="decimal-pad"
+          />
           <View style={styles.cardActions}>
-            <Pressable style={styles.invDeleteBtn} onPress={remove} accessibilityLabel={`Delete ${listing.title}`}>
-              <Ionicons name="trash-outline" size={14} color="#fca5a5" />
-              <Text style={styles.invDeleteBtnText}>Delete</Text>
+            <Pressable style={styles.invDeleteBtn} onPress={() => setEditing(false)} disabled={busy}>
+              <Text style={styles.invCancelBtnText}>Cancel</Text>
             </Pressable>
-            <Pressable style={styles.invPrimaryBtn} onPress={() => setEditing(true)} accessibilityLabel={`Edit ${listing.title}`}>
-              <Ionicons name="create-outline" size={15} color={APP_TEXT_ON_LIME} />
-              <Text style={styles.invPrimaryBtnText}>Edit Listing</Text>
+            <Pressable style={styles.invPrimaryBtn} onPress={() => void save()} disabled={busy}>
+              <Ionicons name="checkmark" size={15} color={APP_TEXT_ON_LIME} />
+              <Text style={styles.invPrimaryBtnText}>{busy ? "Saving…" : "Save"}</Text>
             </Pressable>
           </View>
-        )}
-      </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -765,13 +622,6 @@ function BookingCard({
   );
 }
 
-function matchesInventoryFilters(listing: Listing, filters: InventoryFilters) {
-  if (filters.listingType !== "All" && listing.listingType !== filters.listingType) return false;
-  if (filters.status !== "All" && listing.status !== filters.status) return false;
-  if (filters.location !== "All" && listing.location !== filters.location) return false;
-  return true;
-}
-
 function listingTypeFor(category: string, title = "") {
   const text = `${category} ${title}`.toLowerCase();
   if (text.includes("driver")) return "Drivers";
@@ -800,12 +650,6 @@ function normalizeBookingStatus(status?: string): { status: BookingStatusCategor
     return { status: "Cancelled", detail: "Declined / cancelled" };
   }
   return { status: "Pending", detail: "Awaiting your approval" };
-}
-
-function moneyLabel(amount?: number, unit?: string) {
-  if (!amount || amount <= 0) return "Rate not set";
-  const value = `₹${Math.round(amount).toLocaleString("en-IN")}`;
-  return unit ? `${value} / ${unit}` : value;
 }
 
 function toInventoryListing(row: ProviderListingRecord): Listing {
@@ -880,6 +724,12 @@ function InventoryTab({
     { id: "Pending", label: "Pending", count: stats.pending, icon: "time-outline" }
   ];
 
+  const usedTypeOptions = useMemo(() => {
+    const present = new Set(listings.map((item) => item.listingType));
+    const list = LISTING_TYPE_OPTIONS.filter((opt) => opt === "All" || present.has(opt));
+    return list.length > 2 ? list : [];
+  }, [listings]);
+
   const hasActiveFilter = statusFilter !== "All" || typeFilter !== "All" || search.trim().length > 0;
 
   return (
@@ -889,47 +739,12 @@ function InventoryTab({
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
     >
-      <LinearGradient
-        colors={["#122B1A", "#1C4528", "#132219"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.invHeroBanner}
-      >
-        <View style={styles.invBannerTop}>
-          <View>
-            <Text style={styles.invBannerKicker}>FLEET INVENTORY</Text>
-            <Text style={styles.invBannerHeadline}>
-              {stats.available > 0 ? `${stats.available} Active Asset${stats.available === 1 ? "" : "s"} Ready` : "Manage Your Fleet"}
-            </Text>
-          </View>
-          <View style={styles.invBannerBadge}>
-            <Ionicons name="cube-outline" size={16} color={APP_LIME} />
-          </View>
-        </View>
-        <View style={styles.invBannerStats}>
-          <View style={styles.invBannerStatItem}>
-            <Text style={styles.invBannerStatVal}>{stats.total}</Text>
-            <Text style={styles.invBannerStatLbl}>Total Listed</Text>
-          </View>
-          <View style={styles.invBannerDivider} />
-          <View style={styles.invBannerStatItem}>
-            <Text style={[styles.invBannerStatVal, { color: APP_LIME }]}>{stats.available}</Text>
-            <Text style={styles.invBannerStatLbl}>Live</Text>
-          </View>
-          <View style={styles.invBannerDivider} />
-          <View style={styles.invBannerStatItem}>
-            <Text style={[styles.invBannerStatVal, { color: "#fde047" }]}>{stats.pending}</Text>
-            <Text style={styles.invBannerStatLbl}>Review</Text>
-          </View>
-        </View>
-      </LinearGradient>
-
       <View style={styles.bSearchRow}>
         <Ionicons name="search" size={16} color={APP_LIME} />
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Search fleet by name or category..."
+          placeholder="Search tractor, pump, land..."
           placeholderTextColor={APP_TEXT_MUTED}
           style={styles.bSearchInput}
           returnKeyType="search"
@@ -959,20 +774,22 @@ function InventoryTab({
         })}
       </ScrollView>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bChipsScroll} contentContainerStyle={styles.bChipsRow}>
-        {LISTING_TYPE_OPTIONS.map((opt) => {
-          const active = typeFilter === opt;
-          return (
-            <Pressable
-              key={opt}
-              style={[styles.bTypeChip, active ? styles.bTypeChipActive : null]}
-              onPress={() => setTypeFilter(opt)}
-            >
-              <Text style={[styles.bTypeChipText, active ? styles.bTypeChipTextActive : null]}>{opt}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      {usedTypeOptions.length > 0 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bChipsScroll} contentContainerStyle={styles.bChipsRow}>
+          {usedTypeOptions.map((opt) => {
+            const active = typeFilter === opt;
+            return (
+              <Pressable
+                key={opt}
+                style={[styles.bTypeChip, active ? styles.bTypeChipActive : null]}
+                onPress={() => setTypeFilter(opt)}
+              >
+                <Text style={[styles.bTypeChipText, active ? styles.bTypeChipTextActive : null]}>{opt}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
 
       {visibleListings.length === 0 ? (
         <View style={styles.invEmptyCard}>
@@ -1118,20 +935,22 @@ function BookingsTab({
         ) : null}
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bChipsScroll} contentContainerStyle={styles.bChipsRow}>
-        {BOOKING_TYPE_OPTIONS.map((opt) => {
-          const active = typeFilter === opt;
-          return (
-            <Pressable
-              key={opt}
-              style={[styles.bTypeChip, active ? styles.bTypeChipActive : null]}
-              onPress={() => setTypeFilter(opt)}
-            >
-              <Text style={[styles.bTypeChipText, active ? styles.bTypeChipTextActive : null]}>{opt}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      {BOOKING_TYPE_OPTIONS.filter((opt) => opt === "All" || bookings.some((b) => b.bookingType === opt)).length > 2 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bChipsScroll} contentContainerStyle={styles.bChipsRow}>
+          {BOOKING_TYPE_OPTIONS.filter((opt) => opt === "All" || bookings.some((b) => b.bookingType === opt)).map((opt) => {
+            const active = typeFilter === opt;
+            return (
+              <Pressable
+                key={opt}
+                style={[styles.bTypeChip, active ? styles.bTypeChipActive : null]}
+                onPress={() => setTypeFilter(opt)}
+              >
+                <Text style={[styles.bTypeChipText, active ? styles.bTypeChipTextActive : null]}>{opt}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
 
       {focusTitle ? (
         <View style={styles.bFocusBanner}>
@@ -2066,49 +1885,39 @@ const styles = StyleSheet.create({
   invFilterChipTextActive: { color: APP_TEXT_ON_LIME, fontWeight: "800" },
   invCard: {
     backgroundColor: CARD,
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.09)",
-    overflow: "hidden"
+    borderColor: "rgba(255,255,255,0.08)",
+    padding: 12,
+    gap: 10
   },
-  invHeroWrap: {
-    position: "relative",
-    width: "100%",
-    height: 176,
-    backgroundColor: "#161B16"
+  invRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12
   },
-  invHeroImage: {
-    width: "100%",
-    height: "100%"
+  invThumb: {
+    width: 84,
+    height: 84,
+    borderRadius: 14,
+    backgroundColor: "#141814"
   },
-  invHeroScrim: {
-    ...StyleSheet.absoluteFillObject
+  invRowCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 5
   },
-  invHeroTopRow: {
-    position: "absolute",
-    top: 12,
-    left: 12,
-    right: 12,
+  invRowTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8
   },
-  invTypePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "rgba(18, 20, 18, 0.76)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5
-  },
-  invTypePillText: {
+  invCardTitle: {
+    flex: 1,
     color: "#ffffff",
-    fontSize: 11,
-    fontWeight: "700"
+    fontSize: 16,
+    fontWeight: "800"
   },
   invStatusPill: {
     flexDirection: "row",
@@ -2116,81 +1925,75 @@ const styles = StyleSheet.create({
     gap: 5,
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5
+    paddingHorizontal: 8,
+    paddingVertical: 3
+  },
+  invStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3
   },
   invStatusPillText: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "800"
   },
-  invHeroBottomRow: {
-    position: "absolute",
-    left: 14,
-    right: 14,
-    bottom: 12,
-    flexDirection: "row",
-    alignItems: "flex-end",
-    justifyContent: "space-between",
-    gap: 10
+  invCardSub: {
+    color: APP_TEXT_MUTED,
+    fontSize: 12,
+    fontWeight: "600"
   },
-  invHeroTitleCopy: { flex: 1, minWidth: 0 },
-  invCardTitle: {
-    color: "#ffffff",
-    fontSize: 18,
-    fontWeight: "800",
-    lineHeight: 22
-  },
-  invHeroSubRow: {
+  invRowBottom: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    marginTop: 4
-  },
-  invHeroSubText: {
-    color: "#d4dfd8",
-    fontSize: 12,
-    fontWeight: "600",
-    flex: 1
-  },
-  invPricePill: {
-    backgroundColor: "rgba(18, 20, 18, 0.84)",
-    borderWidth: 1,
-    borderColor: "rgba(201, 255, 53, 0.55)",
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    flexShrink: 0
+    justifyContent: "space-between",
+    marginTop: 2,
+    gap: 8
   },
   invPriceText: {
     color: APP_LIME,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "900"
   },
-  invCardBody: {
-    padding: 14,
-    gap: 12
-  },
-  invSpecStrip: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8
-  },
-  invSpecPill: {
+  invActionIcons: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 6
+  },
+  invSmallBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     backgroundColor: "#141714",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.06)",
+    borderColor: HAIRLINE,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  invEditChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(201, 255, 53, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.35)",
     borderRadius: 999,
     paddingHorizontal: 10,
-    paddingVertical: 6
+    paddingVertical: 5
   },
-  invSpecText: {
-    color: APP_TEXT,
+  invEditChipText: {
+    color: APP_LIME,
     fontSize: 11,
-    fontWeight: "700",
-    maxWidth: 180
+    fontWeight: "800"
+  },
+  invDelIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    backgroundColor: "rgba(248, 113, 113, 0.1)",
+    borderWidth: 1,
+    borderColor: "rgba(248, 113, 113, 0.3)",
+    alignItems: "center",
+    justifyContent: "center"
   },
   invDetailsBox: {
     backgroundColor: "#141714",
@@ -2199,22 +2002,6 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.06)",
     padding: 12,
     gap: 7
-  },
-  invDetailsToggle: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: "rgba(201, 255, 53, 0.06)",
-    borderWidth: 1,
-    borderColor: "rgba(201, 255, 53, 0.16)"
-  },
-  invDetailsToggleText: {
-    color: APP_LIME,
-    fontSize: 12,
-    fontWeight: "800"
   },
   invEditPanel: {
     backgroundColor: "#141714",

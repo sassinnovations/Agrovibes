@@ -135,43 +135,36 @@ export function ProviderOverviewScreen() {
 
   const steps: Step[] = [
     {
-      title: "Partner Verification (KYC)",
-      detail: "Individual / Business, DigiLocker Aadhaar, and admin approval.",
+      title: "1. Identity Verification",
+      detail: "Verify Aadhaar details and wait for admin approval.",
       done: approved,
       action: approved ? undefined : openRegistration
     },
     {
-      title: "Payout Bank Account",
+      title: "2. Link Bank Account",
       detail: bankReady
-        ? "Verified bank account linked for rental & service earnings."
-        : "Add your bank account number & IFSC to unlock listings.",
+        ? "Bank account verified for receiving rental money."
+        : "Add your bank account & IFSC code to receive money.",
       done: bankReady,
       action: !approved || bankReady ? undefined : () => navigation.navigate("ProviderBankDetails", { purpose: "payouts" })
     },
     {
-      title: "Add Fleet & Asset Listings",
+      title: "3. Add Your First Equipment",
       detail: kpi.totalListings > 0
-        ? `${kpi.activeListings} live of ${kpi.totalListings} submitted listings.`
-        : "List tractors, harvesters, drones, farmland, or storage.",
+        ? `${kpi.activeListings} live of ${kpi.totalListings} added items.`
+        : "Add tractors, water pumps, drivers, land, or storage.",
       done: kpi.activeListings > 0,
       action: approved && bankReady ? () => navigation.navigate("ProviderNewListing") : undefined
-    },
-    {
-      title: "Live Online Bookings",
-      detail: bookingsOn
-        ? "Your approved assets are live and accepting farmer bookings."
-        : "Activates automatically once bank & first listing are approved.",
-      done: bookingsOn
     }
   ];
 
-  const partnerName = draft?.businessName?.trim() || draft?.fullName?.trim() || user?.fullName?.trim() || "Partner";
+  const partnerName = draft?.businessName?.trim() || draft?.fullName?.trim() || user?.fullName?.trim() || "Farmer";
   const statusBadge =
     status === "approved"
-      ? { label: "VERIFIED PARTNER", bg: "rgba(201, 255, 53, 0.16)", border: "rgba(201, 255, 53, 0.45)", text: APP_LIME }
+      ? { label: "VERIFIED OWNER", bg: "rgba(201, 255, 53, 0.16)", border: "rgba(201, 255, 53, 0.45)", text: APP_LIME }
       : status === "pending"
-        ? { label: "KYC UNDER REVIEW", bg: "rgba(250, 204, 21, 0.16)", border: "rgba(250, 204, 21, 0.45)", text: "#fde047" }
-        : { label: "SETUP REQUIRED", bg: "rgba(248, 113, 113, 0.16)", border: "rgba(248, 113, 113, 0.45)", text: "#fca5a5" };
+        ? { label: "UNDER REVIEW", bg: "rgba(250, 204, 21, 0.16)", border: "rgba(250, 204, 21, 0.45)", text: "#fde047" }
+        : { label: "SETUP NEEDED", bg: "rgba(248, 113, 113, 0.16)", border: "rgba(248, 113, 113, 0.45)", text: "#fca5a5" };
 
   return (
     <View style={styles.screen}>
@@ -182,7 +175,7 @@ export function ProviderOverviewScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load()} tintColor={APP_LIME} />}
       >
         <LinearGradient
-          colors={["#122B1A", "#193F25", "#111A14"]}
+          colors={["#122B1A", "#1C4528", "#121D15"]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={styles.heroCard}
@@ -197,25 +190,26 @@ export function ProviderOverviewScreen() {
               <Text style={[styles.badgeText, { color: statusBadge.text }]}>{statusBadge.label}</Text>
             </View>
             <Pressable
-              style={styles.refreshChip}
+              style={styles.refreshBtn}
               onPress={() => void load()}
               disabled={refreshing}
               accessibilityLabel="Refresh dashboard"
             >
-              <Ionicons name="refresh" size={14} color={APP_LIME} />
+              <Ionicons name="refresh" size={16} color={APP_LIME} />
             </Pressable>
           </View>
 
-          <Text style={styles.heroKicker}>Partner Console</Text>
-          <Text style={styles.heroName} numberOfLines={1}>
-            {partnerName}
+          <Text style={styles.heroGreeting} numberOfLines={1}>
+            Namaste, {partnerName}
           </Text>
           <Text style={styles.heroSub}>
-            {approved
-              ? "Monitor your fleet utilization, approve customer bookings, and track payouts."
-              : status === "pending"
-                ? "Your KYC is being reviewed. You can return to the Farmer Feed anytime."
-                : "Complete registration and bank verification to start renting out your equipment."}
+            {bookingsOn
+              ? "Your equipment is live. Farmers can book anytime."
+              : approved
+                ? "Add your bank details and first listing to receive farmer bookings."
+                : status === "pending"
+                  ? "Your documents are being checked. We will notify you soon."
+                  : "Finish quick verification below to rent out your tractors and tools."}
           </Text>
 
           <View style={styles.heroBtnRow}>
@@ -235,27 +229,65 @@ export function ProviderOverviewScreen() {
             >
               <Ionicons name={approved && bankReady ? "add-circle" : "arrow-forward-circle"} size={18} color={APP_TEXT_ON_LIME} />
               <Text style={styles.heroPrimaryText}>
-                {approved && bankReady ? "Add New Listing" : !approved ? "View Setup" : "Link Bank Account"}
+                {approved && bankReady ? "Add Tractor, Tool or Land" : !approved ? "Finish Setup" : "Add Bank Account"}
               </Text>
             </Pressable>
             {!approved ? (
               <Pressable style={styles.heroSecondaryBtn} onPress={navigateToHome}>
-                <Text style={styles.heroSecondaryText}>Back to Feed</Text>
+                <Text style={styles.heroSecondaryText}>Farmer App</Text>
               </Pressable>
             ) : null}
           </View>
         </LinearGradient>
 
+        {kpi.pendingBookings > 0 ? (
+          <Pressable
+            style={styles.alertBanner}
+            onPress={() =>
+              navigation.navigate("Rental", {
+                initialTab: "bookings",
+                bookingStatus: "Pending",
+                navNonce: Date.now()
+              })
+            }
+          >
+            <View style={styles.alertIconWell}>
+              <Ionicons name="notifications" size={20} color="#121412" />
+            </View>
+            <View style={styles.alertCopy}>
+              <Text style={styles.alertTitle}>
+                {kpi.pendingBookings} New Booking Request{kpi.pendingBookings === 1 ? "" : "s"}
+              </Text>
+              <Text style={styles.alertSub}>Tap here to approve or reject farmer orders</Text>
+            </View>
+            <View style={styles.alertActionPill}>
+              <Text style={styles.alertActionText}>Open</Text>
+              <Ionicons name="chevron-forward" size={14} color={APP_TEXT_ON_LIME} />
+            </View>
+          </Pressable>
+        ) : null}
+
         <View style={styles.kpiGrid}>
-          <Pressable style={styles.kpiCard} onPress={() => navigation.navigate("Listing")}>
-            <View style={styles.kpiIconWell}>
-              <MaterialCommunityIcons name="tractor" size={20} color={APP_LIME} />
+          <Pressable
+            style={styles.kpiCard}
+            onPress={() =>
+              navigation.navigate("Rental", {
+                initialTab: "inventory",
+                navNonce: Date.now()
+              })
+            }
+          >
+            <View style={styles.kpiHeader}>
+              <View style={[styles.kpiIconWell, { backgroundColor: "rgba(201, 255, 53, 0.14)" }]}>
+                <MaterialCommunityIcons name="tractor" size={20} color={APP_LIME} />
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={APP_TEXT_MUTED} />
             </View>
             <Text style={styles.kpiValue}>
               {kpi.activeListings}
               <Text style={styles.kpiTotal}>/{kpi.totalListings}</Text>
             </Text>
-            <Text style={styles.kpiLabel}>Active Assets</Text>
+            <Text style={styles.kpiLabel}>Live Items</Text>
           </Pressable>
 
           <Pressable
@@ -268,13 +300,16 @@ export function ProviderOverviewScreen() {
               })
             }
           >
-            <View style={styles.kpiIconWell}>
-              <Ionicons name="notifications-circle-outline" size={20} color={kpi.pendingBookings > 0 ? "#fde047" : APP_LIME} />
+            <View style={styles.kpiHeader}>
+              <View style={[styles.kpiIconWell, { backgroundColor: "rgba(253, 224, 71, 0.14)" }]}>
+                <Ionicons name="time-outline" size={20} color="#fde047" />
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={APP_TEXT_MUTED} />
             </View>
             <Text style={[styles.kpiValue, kpi.pendingBookings > 0 ? { color: "#fde047" } : null]}>
               {kpi.pendingBookings}
             </Text>
-            <Text style={styles.kpiLabel}>Pending Requests</Text>
+            <Text style={styles.kpiLabel}>New Requests</Text>
           </Pressable>
 
           <Pressable
@@ -287,11 +322,14 @@ export function ProviderOverviewScreen() {
               })
             }
           >
-            <View style={styles.kpiIconWell}>
-              <Ionicons name="calendar-outline" size={19} color={APP_LIME} />
+            <View style={styles.kpiHeader}>
+              <View style={[styles.kpiIconWell, { backgroundColor: "rgba(56, 189, 248, 0.14)" }]}>
+                <Ionicons name="calendar-outline" size={19} color="#7dd3fc" />
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={APP_TEXT_MUTED} />
             </View>
             <Text style={styles.kpiValue}>{kpi.approvedBookings}</Text>
-            <Text style={styles.kpiLabel}>Confirmed Bookings</Text>
+            <Text style={styles.kpiLabel}>Confirmed Orders</Text>
           </Pressable>
 
           <Pressable
@@ -303,27 +341,23 @@ export function ProviderOverviewScreen() {
               })
             }
           >
-            <View style={styles.kpiIconWell}>
-              <Ionicons name="wallet-outline" size={19} color={APP_LIME} />
+            <View style={styles.kpiHeader}>
+              <View style={[styles.kpiIconWell, { backgroundColor: "rgba(201, 255, 53, 0.14)" }]}>
+                <Ionicons name="wallet-outline" size={19} color={APP_LIME} />
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={APP_TEXT_MUTED} />
             </View>
             <Text style={[styles.kpiValue, { color: APP_LIME }]} numberOfLines={1}>
               {formatInr(kpi.estimatedRevenue)}
             </Text>
-            <Text style={styles.kpiLabel}>Booking Revenue</Text>
+            <Text style={styles.kpiLabel}>Total Earned</Text>
           </Pressable>
         </View>
 
-        <Text style={styles.sectionTitle}>Quick Actions</Text>
-        <View style={styles.actionsRow}>
+        <Text style={styles.sectionTitle}>Manage Your Business</Text>
+        <View style={styles.menuGrid}>
           <Pressable
-            style={styles.quickActionCard}
-            onPress={() => (approved && bankReady ? navigation.navigate("ProviderNewListing") : navigation.navigate("Listing"))}
-          >
-            <Ionicons name="add-outline" size={20} color={APP_LIME} />
-            <Text style={styles.quickActionText}>Add Asset</Text>
-          </Pressable>
-          <Pressable
-            style={styles.quickActionCard}
+            style={styles.menuCard}
             onPress={() =>
               navigation.navigate("Rental", {
                 initialTab: "bookings",
@@ -332,44 +366,85 @@ export function ProviderOverviewScreen() {
               })
             }
           >
-            <Ionicons name="layers-outline" size={19} color={APP_LIME} />
-            <Text style={styles.quickActionText}>Fleet &amp; Orders</Text>
+            <View style={styles.menuIconWell}>
+              <Ionicons name="calendar-clear-outline" size={22} color={APP_LIME} />
+            </View>
+            <Text style={styles.menuTitle}>Orders &amp; Schedule</Text>
+            <Text style={styles.menuSub}>Accept or check farmer bookings</Text>
           </Pressable>
+
           <Pressable
-            style={styles.quickActionCard}
+            style={styles.menuCard}
+            onPress={() =>
+              navigation.navigate("Rental", {
+                initialTab: "inventory",
+                navNonce: Date.now()
+              })
+            }
+          >
+            <View style={styles.menuIconWell}>
+              <Ionicons name="cube-outline" size={22} color={APP_LIME} />
+            </View>
+            <Text style={styles.menuTitle}>My Equipment</Text>
+            <Text style={styles.menuSub}>Change daily rates or remove items</Text>
+          </Pressable>
+
+          <Pressable
+            style={styles.menuCard}
             onPress={() => navigation.navigate(bankReady ? "ProviderPayouts" : "ProviderBankDetails", { purpose: "payouts" })}
           >
-            <Ionicons name="card-outline" size={19} color={APP_LIME} />
-            <Text style={styles.quickActionText}>Payouts</Text>
+            <View style={styles.menuIconWell}>
+              <Ionicons name="cash-outline" size={22} color={APP_LIME} />
+            </View>
+            <Text style={styles.menuTitle}>Bank &amp; Money</Text>
+            <Text style={styles.menuSub}>Check payouts &amp; bank details</Text>
+          </Pressable>
+
+          <Pressable style={styles.menuCard} onPress={() => navigation.navigate("Services")}>
+            <View style={styles.menuIconWell}>
+              <Ionicons name="construct-outline" size={22} color={APP_LIME} />
+            </View>
+            <Text style={styles.menuTitle}>Farm Services</Text>
+            <Text style={styles.menuSub}>Drone spraying, drivers &amp; workers</Text>
           </Pressable>
         </View>
 
-        <Text style={styles.sectionTitle}>Account Readiness</Text>
-        {steps.map((step, index) => {
-          const locked = steps.slice(0, index).some((item) => !item.done);
-          const actionable = !locked && Boolean(step.action);
-          return (
-            <Pressable
-              key={step.title}
-              style={[styles.stepCard, step.done ? styles.stepCardDone : null]}
-              disabled={locked || !step.action}
-              onPress={step.action}
-            >
-              <View style={[styles.stepIconWrap, step.done ? styles.stepIconWrapDone : null]}>
-                <Ionicons
-                  name={!locked && step.done ? "checkmark-circle" : locked ? "lock-closed-outline" : "ellipse-outline"}
-                  size={20}
-                  color={!locked && step.done ? APP_LIME : APP_TEXT_MUTED}
-                />
-              </View>
-              <View style={styles.copy}>
-                <Text style={styles.cardTitle}>{step.title}</Text>
-                <Text style={styles.cardDetail}>{locked ? "Complete the previous step first." : step.detail}</Text>
-              </View>
-              {actionable ? <Ionicons name="chevron-forward" size={18} color={APP_LIME} /> : null}
-            </Pressable>
-          );
-        })}
+        {!bookingsOn ? (
+          <>
+            <Text style={styles.sectionTitle}>3 Easy Steps to Start</Text>
+            {steps.map((step, index) => {
+              const locked = steps.slice(0, index).some((item) => !item.done);
+              const actionable = !locked && Boolean(step.action);
+              return (
+                <Pressable
+                  key={step.title}
+                  style={[styles.stepCard, step.done ? styles.stepCardDone : null]}
+                  disabled={locked || !step.action}
+                  onPress={step.action}
+                >
+                  <View style={[styles.stepIconWrap, step.done ? styles.stepIconWrapDone : null]}>
+                    <Ionicons
+                      name={!locked && step.done ? "checkmark-circle" : locked ? "lock-closed-outline" : "ellipse-outline"}
+                      size={20}
+                      color={!locked && step.done ? APP_LIME : APP_TEXT_MUTED}
+                    />
+                  </View>
+                  <View style={styles.copy}>
+                    <Text style={styles.cardTitle}>{step.title}</Text>
+                    <Text style={styles.cardDetail}>{locked ? "Complete the previous step first." : step.detail}</Text>
+                  </View>
+                  {actionable ? <Ionicons name="chevron-forward" size={18} color={APP_LIME} /> : null}
+                </Pressable>
+              );
+            })}
+          </>
+        ) : (
+          <Pressable style={styles.readyBadgeCard} onPress={() => navigation.navigate("Profile")}>
+            <Ionicons name="checkmark-circle" size={18} color={APP_LIME} />
+            <Text style={styles.readyBadgeText}>Account, Bank &amp; Listings Ready for Bookings</Text>
+            <Ionicons name="chevron-forward" size={16} color={APP_TEXT_MUTED} />
+          </Pressable>
+        )}
       </ScrollView>
     </View>
   );
@@ -377,13 +452,12 @@ export function ProviderOverviewScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#121412" },
-  body: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 36 },
+  body: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 36, gap: 16 },
   heroCard: {
-    borderRadius: 20,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: "rgba(201, 255, 53, 0.28)",
-    padding: 18,
-    marginBottom: 16
+    padding: 18
   },
   heroTopRow: {
     flexDirection: "row",
@@ -401,81 +475,124 @@ const styles = StyleSheet.create({
     paddingVertical: 4
   },
   badgeText: { fontSize: 10, fontWeight: "800", letterSpacing: 0.5 },
-  refreshChip: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "rgba(255,255,255,0.08)",
+  refreshBtn: {
+    width: 34,
+    height: 34,
     alignItems: "center",
     justifyContent: "center"
   },
-  heroKicker: { color: "#b7d4c0", fontSize: 12, fontWeight: "700" },
-  heroName: { color: "#ffffff", fontSize: 24, fontWeight: "800", marginTop: 2 },
-  heroSub: { color: "#d1e2d7", fontSize: 13, lineHeight: 19, marginTop: 6 },
+  heroGreeting: { color: "#ffffff", fontSize: 24, fontWeight: "800" },
+  heroSub: { color: "#d1e2d7", fontSize: 14, lineHeight: 20, marginTop: 6 },
   heroBtnRow: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 16 },
   heroPrimaryBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 7,
     backgroundColor: APP_LIME,
     borderRadius: 999,
-    paddingHorizontal: 16,
-    paddingVertical: 10
+    paddingHorizontal: 18,
+    paddingVertical: 11
   },
   heroPrimaryText: { color: APP_TEXT_ON_LIME, fontSize: 13, fontWeight: "800" },
   heroSecondaryBtn: {
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.22)",
+    borderColor: "rgba(255,255,255,0.24)",
     borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 10
+    paddingHorizontal: 16,
+    paddingVertical: 11
   },
   heroSecondaryText: { color: APP_TEXT, fontSize: 13, fontWeight: "700" },
+  alertBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "rgba(250, 204, 21, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(250, 204, 21, 0.45)",
+    borderRadius: 18,
+    padding: 14
+  },
+  alertIconWell: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: "#fde047",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  alertCopy: { flex: 1, minWidth: 0 },
+  alertTitle: { color: "#fef08a", fontSize: 15, fontWeight: "800" },
+  alertSub: { color: "#e8dec0", fontSize: 12, marginTop: 2 },
+  alertActionPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: APP_LIME,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6
+  },
+  alertActionText: { color: APP_TEXT_ON_LIME, fontSize: 12, fontWeight: "800" },
   kpiGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 10,
-    marginBottom: 20
+    gap: 10
   },
   kpiCard: {
     width: "48.4%",
     flexGrow: 1,
     backgroundColor: "#1B1F1B",
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.08)",
-    padding: 14
+    padding: 16
   },
   kpiCardAlert: {
-    borderColor: "rgba(253, 224, 71, 0.35)"
+    borderColor: "rgba(253, 224, 71, 0.45)"
+  },
+  kpiHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12
   },
   kpiIconWell: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  kpiValue: { color: "#ffffff", fontSize: 24, fontWeight: "900" },
+  kpiTotal: { color: APP_TEXT_MUTED, fontSize: 15, fontWeight: "700" },
+  kpiLabel: { color: APP_TEXT_MUTED, fontSize: 13, fontWeight: "600", marginTop: 3 },
+  sectionTitle: { color: APP_TEXT, fontSize: 17, fontWeight: "800", marginTop: 4 },
+  menuGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10
+  },
+  menuCard: {
+    width: "48.4%",
+    flexGrow: 1,
+    backgroundColor: "#1B1F1B",
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+    padding: 15,
+    gap: 6
+  },
+  menuIconWell: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
     backgroundColor: "rgba(201, 255, 53, 0.12)",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 10
+    marginBottom: 4
   },
-  kpiValue: { color: "#ffffff", fontSize: 22, fontWeight: "800" },
-  kpiTotal: { color: APP_TEXT_MUTED, fontSize: 14, fontWeight: "700" },
-  kpiLabel: { color: APP_TEXT_MUTED, fontSize: 12, fontWeight: "600", marginTop: 3 },
-  sectionTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "800", marginBottom: 10 },
-  actionsRow: { flexDirection: "row", gap: 10, marginBottom: 22 },
-  quickActionCard: {
-    flex: 1,
-    backgroundColor: "#1B1F1B",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6
-  },
-  quickActionText: { color: APP_TEXT, fontSize: 12, fontWeight: "700", textAlign: "center" },
+  menuTitle: { color: APP_TEXT, fontSize: 15, fontWeight: "800" },
+  menuSub: { color: APP_TEXT_MUTED, fontSize: 12, lineHeight: 17 },
   stepCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -484,11 +601,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.08)",
     borderRadius: 16,
-    padding: 14,
-    marginBottom: 10
+    padding: 14
   },
   stepCardDone: {
-    borderColor: "rgba(201, 255, 53, 0.22)"
+    borderColor: "rgba(201, 255, 53, 0.25)"
   },
   stepIconWrap: {
     width: 36,
@@ -503,5 +619,22 @@ const styles = StyleSheet.create({
   },
   copy: { flex: 1 },
   cardTitle: { color: APP_TEXT, fontSize: 15, fontWeight: "800" },
-  cardDetail: { color: APP_TEXT_MUTED, fontSize: 12, marginTop: 3, lineHeight: 17 }
+  cardDetail: { color: APP_TEXT_MUTED, fontSize: 12, marginTop: 3, lineHeight: 17 },
+  readyBadgeCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#17231A",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.26)",
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 13
+  },
+  readyBadgeText: {
+    flex: 1,
+    color: "#e2efe6",
+    fontSize: 13,
+    fontWeight: "700"
+  }
 });

@@ -23,7 +23,9 @@ function payuConfig() {
   const modeRaw = String(process.env.PAYU_HASH_MODE || "").trim().toLowerCase();
   // Hosted Checkout (_payment) requires plain lowercase SHA-512 hex (`v1`);
   // PayU rejects JSON {"v1","v2"} on standard _payment form submissions unless json mode is explicitly requested.
-  const hashMode = modeRaw === "json" || modeRaw === "v1v2_json" ? "dual" : "v1";
+  const hashMode = ["dual", "json", "v1v2_json"].includes(modeRaw)
+  ? "dual"
+  : "v1";
   return {
     key,
     salt,
@@ -79,20 +81,18 @@ function generatePayUHash(data, salt) {
 function requestHash({
   key,
   salt,
-  saltV2,
-  hashMode,
   txnid,
   amount,
   productinfo,
   firstname,
   email,
-  udf1,
-  udf2,
-  udf3,
-  udf4,
-  udf5
+  udf1 = "",
+  udf2 = "",
+  udf3 = "",
+  udf4 = "",
+  udf5 = ""
 }) {
-  const data = {
+  const hashString = [
     key,
     txnid,
     amount,
@@ -103,17 +103,19 @@ function requestHash({
     udf2,
     udf3,
     udf4,
-    udf5
-  };
+    udf5,
+    "",
+    "",
+    "",
+    "",
+    "",
+    salt
+  ].join("|");
 
-  const v1 = generatePayUHash(data, salt);
-
-  if (hashMode === "dual") {
-    const v2 = saltV2 ? generatePayUHash(data, saltV2) : v1;
-    return JSON.stringify({ v1, v2 });
-  }
-
-  return v1;
+  return crypto
+    .createHash("sha512")
+    .update(hashString, "utf8")
+    .digest("hex");
 }
 
 function responseHash({ salt, status, key, txnid, amount, productinfo, firstname, email, additionalCharges }) {
@@ -161,8 +163,14 @@ function assertPayuSecrets(config) {
   if (!config.key || !config.salt) {
     return "PayU is not configured. Set PAYU_MERCHANT_KEY and PAYU_MERCHANT_SALT.";
   }
+  if (config.salt.includes("*")) {
+    return "PAYU_MERCHANT_SALT contains '*' characters (a masked value). Click Show / Copy Salt in PayU Dashboard → Developers → API Keys and paste the unmasked 32-character Salt.";
+  }
   if (config.saltLen !== 32 && config.saltLen !== 64) {
     return `PAYU_MERCHANT_SALT length is ${config.saltLen}; PayU Salt (v1) must be exactly 32 characters. Use Copy Salt from PayU Dashboard → Developers → API Keys.`;
+  }
+  if (config.hashMode === "dual" && config.saltV2 && config.saltV2.includes("*")) {
+    return "PAYU_MERCHANT_SALT_V2 contains '*' characters (a masked value). Paste the unmasked Salt or leave PAYU_MERCHANT_SALT_V2 empty.";
   }
   if (config.hashMode === "dual" && config.saltV2 && config.saltV2Len !== 32 && config.saltV2Len !== 64) {
     return `PAYU_MERCHANT_SALT_V2 length is ${config.saltV2Len}; expected 32 characters.`;

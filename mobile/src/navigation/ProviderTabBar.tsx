@@ -1,26 +1,46 @@
 import React from "react";
-import { Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import type { ImageSourcePropType } from "react-native";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { APP_BLACK, APP_LIME } from "../theme/appColors";
+import { APP_LIME } from "../theme/appColors";
 
-const ICON_SIZE = 22;
+type TabConfig = {
+  label: string;
+  renderIcon: (focused: boolean) => React.ReactNode;
+};
 
-const TAB_ICONS = {
-  Overview: require("../../assets/provider/bottom-icons/overview.png"),
-  Rental: require("../../assets/provider/bottom-icons/rental.png"),
-  Listing: require("../../assets/provider/bottom-icons/listings.png"),
-  Services: require("../../assets/provider/bottom-icons/services.png"),
-  Profile: require("../../assets/provider/bottom-icons/profile.png")
-} as const;
-
-const TAB_META: Record<string, { label: string; icon: ImageSourcePropType }> = {
-  Overview: { label: "Overview", icon: TAB_ICONS.Overview },
-  Rental: { label: "Rental", icon: TAB_ICONS.Rental },
-  Listing: { label: "Listing", icon: TAB_ICONS.Listing },
-  Services: { label: "Services", icon: TAB_ICONS.Services },
-  Profile: { label: "Profile", icon: TAB_ICONS.Profile }
+const TAB_META: Record<string, TabConfig> = {
+  Overview: {
+    label: "Home",
+    renderIcon: (focused) => (
+      <Ionicons name={focused ? "home" : "home-outline"} size={22} color={focused ? APP_LIME : "#b9c4bd"} />
+    )
+  },
+  Rental: {
+    label: "Orders",
+    renderIcon: (focused) => (
+      <Ionicons name={focused ? "calendar" : "calendar-outline"} size={22} color={focused ? APP_LIME : "#b9c4bd"} />
+    )
+  },
+  Listing: {
+    label: "My Fleet",
+    renderIcon: (focused) => (
+      <MaterialCommunityIcons name="tractor" size={23} color={focused ? APP_LIME : "#b9c4bd"} />
+    )
+  },
+  Services: {
+    label: "Services",
+    renderIcon: (focused) => (
+      <Ionicons name={focused ? "construct" : "construct-outline"} size={21} color={focused ? APP_LIME : "#b9c4bd"} />
+    )
+  },
+  Profile: {
+    label: "Account",
+    renderIcon: (focused) => (
+      <Ionicons name={focused ? "person-circle" : "person-circle-outline"} size={23} color={focused ? APP_LIME : "#b9c4bd"} />
+    )
+  }
 };
 
 export function ProviderTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
@@ -31,7 +51,12 @@ export function ProviderTabBar({ state, descriptors, navigation }: BottomTabBarP
     <View style={[styles.bar, { paddingBottom: bottomPad }]}>
       {state.routes.map((route, index) => {
         const focused = state.index === index;
-        const meta = TAB_META[route.name] ?? { label: route.name, icon: TAB_ICONS.Overview };
+        const meta = TAB_META[route.name] ?? {
+          label: route.name,
+          renderIcon: (isActive: boolean) => (
+            <Ionicons name={isActive ? "grid" : "grid-outline"} size={21} color={isActive ? APP_LIME : "#b9c4bd"} />
+          )
+        };
         const onPress = () => {
           const event = navigation.emit({
             type: "tabPress",
@@ -52,7 +77,7 @@ export function ProviderTabBar({ state, descriptors, navigation }: BottomTabBarP
             accessibilityState={{ selected: focused }}
             accessibilityLabel={descriptors[route.key]?.options.tabBarAccessibilityLabel ?? meta.label}
           >
-            <Image source={meta.icon} style={[styles.icon, focused ? styles.iconActive : null]} resizeMode="contain" />
+            {meta.renderIcon(focused)}
             <Text style={[styles.label, focused ? styles.labelActive : null]} numberOfLines={1}>
               {meta.label}
             </Text>
@@ -67,7 +92,7 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: "row",
     alignItems: "stretch",
-    backgroundColor: "#161916",
+    backgroundColor: "#141714",
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: "rgba(255,255,255,0.1)",
     paddingTop: 6
@@ -86,20 +111,13 @@ const styles = StyleSheet.create({
     marginTop: -6,
     paddingTop: 8
   },
-  icon: {
-    width: ICON_SIZE,
-    height: ICON_SIZE,
-    tintColor: "#FFFFFF"
-  },
-  iconActive: {
-    tintColor: APP_LIME
-  },
   label: {
-    color: "#FFFFFF",
+    color: "#b9c4bd",
     fontSize: 11,
     fontWeight: "600"
   },
   labelActive: {
-    color: APP_LIME
+    color: APP_LIME,
+    fontWeight: "800"
   }
 });
