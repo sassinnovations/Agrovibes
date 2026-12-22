@@ -11,6 +11,7 @@ import {
   fetchActiveHomeStories,
   fetchHomePost,
   fetchMessageThreads,
+  fetchMyRentalBookings,
   fetchRelationships,
   markAllSocialNotificationsRead,
   markSocialNotificationRead,
@@ -37,7 +38,9 @@ import { NotificationPostThumb } from "../components/NotificationPostThumb";
 import { SwipeActionsRow, type SwipeAction } from "../components/SwipeActionsRow";
 import { StoryRingAvatar } from "../components/StoryRingAvatar";
 import { useLanguage } from "../localization/LanguageContext";
-import { navigateToJoinLive, navigateToMyProfile, navigateToPublicProfile, navigateToWeather, navigationRef } from "../navigation/navigationRef";
+import { navigateToJoinLive, navigateToMyProfile, navigateToPublicProfile, navigateToRentalCart, navigateToWeather, navigationRef } from "../navigation/navigationRef";
+import { minutesLeft, parseRentalNotificationPayload } from "../screens/rental/rentalBookingTime";
+import { getServerNow } from "../services/serverClock";
 import {
   hasSharedPostViewerListener,
   queueOpenSharedPostViewer
@@ -113,6 +116,9 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   const [showAllNotifications, setShowAllNotifications] = useState(false);
   const [listScrollEnabled, setListScrollEnabled] = useState(true);
   const [dismissedReady, setDismissedReady] = useState(false);
+  const [bookingStatuses, setBookingStatuses] = useState<Record<number, string>>({});
+  const [paymentDueAt, setPaymentDueAt] = useState<Record<number, string | null>>({});
+  const [bookingClock, setBookingClock] = useState(getServerNow);
 
   const viewerUserId = useMemo(() => {
     const parsed = Number(user?.id);
@@ -593,6 +599,38 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   }, [sheetOpen]);
 
   useEffect(() => {
+    if (!sheetOpen || !token) return;
+    let active = true;
+    const refreshBookings = () => {
+      setBookingClock(getServerNow());
+      void fetchMyRentalBookings(token)
+        .then(({ bookings }) => {
+          if (!active) return;
+          setBookingClock(getServerNow());
+          const nextStatuses: Record<number, string> = {};
+          const nextDue: Record<number, string | null> = {};
+          for (const b of bookings || []) {
+            const id = Number(b.id);
+            if (!Number.isFinite(id) || id <= 0) continue;
+            nextStatuses[id] = String(b.status || "").toLowerCase();
+            nextDue[id] = b.paymentDueAt || null;
+          }
+          setBookingStatuses(nextStatuses);
+          setPaymentDueAt(nextDue);
+        })
+        .catch(() => {});
+    };
+    refreshBookings();
+    const pollTimer = setInterval(refreshBookings, 10_000);
+    const clockTimer = setInterval(() => setBookingClock(getServerNow()), 15_000);
+    return () => {
+      active = false;
+      clearInterval(pollTimer);
+      clearInterval(clockTimer);
+    };
+  }, [sheetOpen, token]);
+
+  useEffect(() => {
     registerNotificationSheetBackHandler(() => {
       if (followRequestsExpandedRef.current) {
         setFollowRequestsExpanded(false);
@@ -978,18 +1016,61 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   };
 
   const extractRentalMessageText = useCallback((rawText: string) => {
-    const clean = String(rawText || "").trim();
-    if (!clean) return "";
-    if (clean.startsWith("{")) {
-      try {
-        const parsed = JSON.parse(clean) as { message?: string; text?: string; title?: string };
-        return String(parsed?.message || parsed?.text || parsed?.title || "").trim();
-      } catch {
-        return "";
-      }
-    }
-    return clean;
+    return parseRentalNotificationPayload(rawText).message;
   }, []);
+
+  const paymentNoticeState = useCallback(
+    (kind: string, n?: any) => {
+      const k = String(kind || "").toLowerCase();
+      const parsed = parseRentalNotificationPayload(String(n?.commentExcerpt || ""));
+      const note = parsed.message.toLowerCase();
+      const isPaymentDue = k === "rental_booking_payment_due" || note.includes("complete payment within");
+      const rawId = Number(n?.bookingId);
+      const bookingId = Number.isFinite(rawId) && rawId > 0 ? rawId : parsed.bookingId;
+      if (!isPaymentDue) {
+        return {
+          isPaymentDue: false,
+          bookingId,
+          canPay: false,
+          paymentExpired: false,
+          paymentAlreadyComplete: false,
+          paymentNoLongerDue: false,
+          minsLeft: null as number | null
+        };
+      }
+      const paymentStatus = bookingId ? String(bookingStatuses[bookingId] || "").toLowerCase() : "";
+      const explicitDue = bookingId ? Date.parse(paymentDueAt[bookingId] || "") : NaN;
+      const noticeTime = Date.parse(String(n?.createdAt || ""));
+      const paymentDeadline = Number.isFinite(explicitDue)
+        ? explicitDue
+        : Number.isFinite(noticeTime)
+          ? noticeTime + 30 * 60 * 1000
+          : null;
+      const paymentExpired =
+        paymentStatus === "expired" ||
+        (paymentStatus === "payment_pending" && paymentDeadline != null && paymentDeadline <= bookingClock) ||
+        (!paymentStatus && paymentDeadline != null && paymentDeadline <= bookingClock);
+      const paymentAlreadyComplete = ["confirmed", "completed", "paid"].includes(paymentStatus);
+      const paymentNoLongerDue =
+        Boolean(paymentStatus) &&
+        paymentStatus !== "payment_pending" &&
+        !paymentExpired &&
+        !paymentAlreadyComplete;
+      const canPay = !paymentExpired && !paymentAlreadyComplete && !paymentNoLongerDue;
+      const minsLeft =
+        paymentDeadline != null ? minutesLeft(new Date(paymentDeadline).toISOString(), bookingClock) : null;
+      return {
+        isPaymentDue: true,
+        bookingId,
+        canPay,
+        paymentExpired,
+        paymentAlreadyComplete,
+        paymentNoLongerDue,
+        minsLeft
+      };
+    },
+    [bookingClock, bookingStatuses, paymentDueAt]
+  );
 
   const isRentalKind = useCallback((kind: string, n?: any) => {
     const k = String(kind || "").toLowerCase();
@@ -1104,6 +1185,20 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   const liveStartLabel = (n: any) => {
     const type = String(n?.type || "");
     const note = extractRentalMessageText(String(n.commentExcerpt || ""));
+    const payState = paymentNoticeState(type, n);
+    if (payState.isPaymentDue) {
+      if (payState.paymentExpired) {
+        return "Payment time expired. The 30-minute window to pay for this booking has ended.";
+      }
+      if (payState.paymentAlreadyComplete) {
+        return "Payment received. This booking is confirmed.";
+      }
+      if (payState.paymentNoLongerDue) {
+        return "This booking is no longer awaiting payment. Check its latest status in Rentals.";
+      }
+      const base = note || "Your booking was approved. Complete payment within 30 minutes to confirm.";
+      return payState.minsLeft != null ? `${base} (${payState.minsLeft} min left)` : base;
+    }
     if (isRentalKind(type, n)) {
       return note || "Rental update";
     }
@@ -1399,6 +1494,12 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
         return;
       }
       if (isRentalKind(kind, n)) {
+        const payState = paymentNoticeState(kind, n);
+        if (payState.isPaymentDue && payState.canPay && payState.bookingId) {
+          closeNotificationSheet();
+          navigateToRentalCart(undefined, payState.bookingId);
+          return;
+        }
         const target = rentalTargetForNotification(kind, n);
         closeNotificationSheet();
         if (navigationRef.isReady()) {
@@ -1422,6 +1523,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
       isRentalKind,
       onOpenActorProfile,
       onOpenPostFromNotification,
+      paymentNoticeState,
       rentalTargetForNotification,
       token
     ]
@@ -1593,12 +1695,21 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                     const isSystemAlert = isSystemAlertKind(item.kind, n);
                     const isRental = isRentalKind(item.kind, n);
                     const rentalTarget = isRental ? rentalTargetForNotification(item.kind, n) : null;
+                    const rentalPayState = isRental ? paymentNoticeState(item.kind, n) : null;
                     const rentalCtaLabel =
-                      rentalTarget?.root === "ProviderMain"
-                        ? rentalTarget.screen === "Listing"
-                          ? "Listings"
-                          : "Bookings"
-                        : "Rentals";
+                      rentalPayState?.isPaymentDue
+                        ? rentalPayState.canPay
+                          ? "Pay now"
+                          : rentalPayState.paymentExpired
+                            ? "Expired"
+                            : rentalPayState.paymentAlreadyComplete
+                              ? "Confirmed"
+                              : "Rentals"
+                        : rentalTarget?.root === "ProviderMain"
+                          ? rentalTarget.screen === "Listing"
+                            ? "Listings"
+                            : "Bookings"
+                          : "Rentals";
 
                     const onPressThisRow = () => handleNotificationPress(item);
 
@@ -1691,7 +1802,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                           <Text style={styles.figTimeText}>{relativeTimeLabel(item.createdAt)}</Text>
                         </Pressable>
                         {!hideRightPaneForType ? (
-                          <View style={[styles.figRightWrap, styles.figRightWrapMedia]}>
+                          <View style={[styles.figRightWrap, isRental ? styles.figRightWrapRental : styles.figRightWrapMedia]}>
                             {item.kind === "pending" ? (
                               <View style={styles.rowActions}>
                                 <Pressable style={styles.acceptBtn} onPress={() => handleAcceptFollowRequest(n)}>
@@ -1788,9 +1899,15 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
                                 onPress={onPressThisRow}
                               />
                             ) : isRental ? (
-                              <Pressable style={styles.joinLiveBtn} onPress={onPressThisRow}>
-                                <Text style={styles.joinLiveText}>{rentalCtaLabel}</Text>
-                              </Pressable>
+                              rentalPayState?.isPaymentDue && rentalPayState.paymentExpired ? (
+                                <Pressable style={styles.liveEndedBadge} onPress={onPressThisRow}>
+                                  <Text style={styles.liveEndedBadgeText}>{rentalCtaLabel}</Text>
+                                </Pressable>
+                              ) : (
+                                <Pressable style={styles.joinLiveBtn} onPress={onPressThisRow}>
+                                  <Text style={styles.joinLiveText}>{rentalCtaLabel}</Text>
+                                </Pressable>
+                              )
                             ) : (
                               <Pressable
                                 style={[styles.figPostPlaceholder, styles.figLiveIconPlaceholder]}
@@ -1999,6 +2116,9 @@ const styles = StyleSheet.create({
   figRightWrapMedia: {
     minWidth: 72,
     width: 72
+  },
+  figRightWrapRental: {
+    minWidth: 82
   },
   figPostPlaceholder: {
     width: 69,

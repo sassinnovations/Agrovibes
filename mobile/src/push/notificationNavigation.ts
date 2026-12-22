@@ -568,6 +568,26 @@ export async function handleNotificationResponse(
         });
       }
     });
+  } else if (type === "rental_booking_payment_due") {
+    const bookingId = Number(data.bookingId);
+    const bodyText = String(data.body || "").trim();
+    const titleMatch = bodyText.match(/^(?:your (?:booking )?request for\s+)?(.+?)\s+(?:was approved|was declined|is confirmed|is approved|on \d)/i);
+    const focusTitle = titleMatch?.[1]?.trim() || undefined;
+    schedule(() => {
+      if (!navigationRef.isReady()) return;
+      if (Number.isFinite(bookingId) && bookingId > 0) {
+        navigationRef.navigate("RentalCart", { bookingId });
+        return;
+      }
+      navigationRef.navigate("Main", {
+        screen: "Search",
+        params: {
+          focusBookings: true,
+          focusTitle,
+          navNonce: Date.now()
+        }
+      });
+    });
   } else if (type.startsWith("rental_") || type.includes("booking") || type.includes("listing")) {
     const bodyText = String(data.body || "").trim();
     const titleMatch = bodyText.match(/^(?:your (?:booking )?request for\s+)?(.+?)\s+(?:was approved|was declined|is confirmed|is approved|on \d)/i);
