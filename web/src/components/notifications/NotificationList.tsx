@@ -20,6 +20,7 @@ type Props = {
   activityLabel: (entry: SocialPostActivityNotification) => string;
   onBookingDecision: (entry: SocialPostActivityNotification, bookingId: number, status: "approved" | "rejected") => Promise<void>;
   bookingStatuses: Record<number, string>;
+  paymentDueAt: Record<number, string | null>;
 };
 
 function rentalBookingId(entry: SocialPostActivityNotification) {
@@ -94,8 +95,10 @@ export function NotificationList({
   onDismiss,
   activityLabel,
   onBookingDecision,
-  bookingStatuses
+  bookingStatuses,
+  paymentDueAt
 }: Props) {
+  const [now, setNow] = useState(Date.now);
   const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
   const [bookingActionState, setBookingActionState] = useState<Record<string, { done?: boolean; error?: string }>>({});
   const [decidedBookingIds, setDecidedBookingIds] = useState<number[]>(readDecidedBookingIds);
@@ -111,6 +114,10 @@ export function NotificationList({
       return next;
     });
   }, [bookingStatuses]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
   if (items.length === 0) {
     return <p className="notification-list__empty">No notifications yet.</p>;
   }
@@ -215,6 +222,14 @@ export function NotificationList({
         const bookingId = rentalBookingId(act);
         const bookingRequest = act.type === "rental_booking_created";
         const paymentDue = act.type === "rental_booking_payment_due";
+        const paymentStatus = bookingId ? String(bookingStatuses[bookingId] || "").toLowerCase() : "";
+        const explicitDue = bookingId ? Date.parse(paymentDueAt[bookingId] || "") : NaN;
+        const noticeTime = Date.parse(act.createdAt || "");
+        const paymentDeadline = Number.isFinite(explicitDue) ? explicitDue : (Number.isFinite(noticeTime) ? noticeTime + 30 * 60 * 1000 : null);
+        const paymentExpired = paymentDue && (paymentStatus === "expired" || (paymentStatus === "payment_pending" && paymentDeadline != null && paymentDeadline <= now) || (!paymentStatus && paymentDeadline != null && paymentDeadline <= now));
+        const paymentAlreadyComplete = paymentDue && ["confirmed", "completed", "paid"].includes(paymentStatus);
+        const paymentNoLongerDue = paymentDue && Boolean(paymentStatus) && paymentStatus !== "payment_pending" && !paymentExpired && !paymentAlreadyComplete;
+        const canPay = paymentDue && !paymentExpired && !paymentAlreadyComplete && !paymentNoLongerDue;
         const dest = bookingRequest
           ? `/provider/rental?tab=bookings${bookingId ? `&bookingId=${bookingId}` : ""}`
           : paymentDue
@@ -265,7 +280,13 @@ export function NotificationList({
             <div className="notification-list__body">
               {dest ? (
                 <Link to={dest} className="notification-list__copy">
-                  {activityLabel(act)}
+                  {paymentExpired
+                    ? "Payment time expired. The 30-minute window to pay for this booking has ended."
+                    : paymentAlreadyComplete
+                      ? "Payment received. This booking is confirmed."
+                      : paymentNoLongerDue
+                        ? "This booking is no longer awaiting payment. Check its latest status in Rentals."
+                        : activityLabel(act)}
                 </Link>
               ) : (
                 <p>{activityLabel(act)}</p>
@@ -282,7 +303,7 @@ export function NotificationList({
                   </> : null}
                 </div>
               ) : null}
-              {paymentDue ? <div className="notification-list__actions"><Link className="notification-list__pay" to={paymentCheckout}>Pay now <span aria-hidden="true">→</span></Link></div> : null}
+              {canPay ? <div className="notification-list__actions"><Link className="notification-list__pay" to={paymentCheckout}>Pay now <span aria-hidden="true">→</span></Link></div> : null}
             </div>
             {!bookingRequest && !paymentDue && thumb && dest ? (
               <Link to={dest} className="notification-list__thumb">

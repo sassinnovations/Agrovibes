@@ -652,7 +652,7 @@
   display: flex;
   flex-direction: column;
   color: #1a1a1a;
-  background: #fff;
+  background: #f1f6ed;
   border-radius: 18px;
   padding: 18px 18px 0;
   min-height: calc(100vh - 96px);
@@ -1364,3 +1364,47 @@
   .rentals-bookings .rentals-list { grid-template-columns: 1fr; }
   .rentals-booking-card__head { align-items: flex-start; }
 }
+
+/* Keep rental checkout on the same charcoal and lime palette as the rest of Rentals. */
+.cart-page {
+  color: #f4f7f3;
+  background: #242624;
+}
+.cart-page__bar h1,
+.cart-page h2 { color: #f4f7f3; }
+.cart-page__round { background: #303330; color: #f4f7f3; }
+.cart-page__item,
+.cart-page__booking-summary {
+  border-color: #3a403b;
+  background: linear-gradient(135deg, #1b211c, #202421);
+  color: #f4f7f3;
+}
+.cart-page__booking-summary-head small,
+.cart-page__booking-details small { color: #aab5ab; }
+.cart-page__booking-details { border-color: rgba(255,255,255,.1); }
+.cart-page__split,
+.cart-page__location { background: #1b211c; color: #aab5ab; }
+.cart-page__split label + label { border-color: rgba(255,255,255,.1); }
+.cart-page__split input,
+.cart-page__split select,
+.cart-page__location strong { color: #f4f7f3; }
+.cart-page__receipt { border-color: #3a403b; background: #1b211c; }
+.cart-page__receipt p { color: #b3bdb4; }
+.cart-page__receipt b,
+.cart-page__receipt .is-total { color: #f4f7f3; }
+.cart-page__receipt .is-total { border-color: rgba(255,255,255,.12); }
+.cart-page__email { color: #f4f7f3; }
+.cart-page__email input { border-color: #414741; background: #303330; color: #f4f7f3; }
+.cart-page__email input::placeholder { color: #929b93; }
+.cart-pay > p,
+.cart-pay__copy small { color: #aab5ab; }
+.cart-pay__option { border-color: #3b423c; background: #1b211c; color: #f4f7f3; }
+.cart-pay__option.is-selected { border-color: #c9ff35; box-shadow: inset 0 0 0 1px #c9ff35; }
+.cart-pay__option em { background: rgba(201,255,53,.14); color: #c9ff35; }
+.cart-pay__radio { border-color: #788178; }
+.cart-pay__option.is-selected .cart-pay__radio { border-color: #c9ff35; box-shadow: inset 0 0 0 4px #c9ff35; }
+.cart-page__footer { border-top: 1px solid rgba(255,255,255,.08); background: #191d19; }
+.cart-page__footer button { border-color: #c9ff35; background: #c9ff35; color: #172017; }
+.cart-page__footer button:disabled { opacity: .65; cursor: wait; }
+.cart-page__done { color: #a9e783; }
+.cart-page__empty { color: #aab5ab; }
