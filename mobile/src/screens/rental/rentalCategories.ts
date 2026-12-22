@@ -92,12 +92,14 @@ export type BookableRental = {
 
 export function portalCategoryForListing(category: string, title: string): string {
   const text = `${category} ${title}`.toLowerCase();
-  if (text.includes("land") || text.includes("farmland") || text.includes("acre")) return "land";
-  if (text.includes("drone")) return "drone";
-  if (text.includes("driver") || text.includes("operator")) return "drivers";
-  if (/(labour|labor|manual)/.test(text)) return "labour";
-  if (text.includes("soil")) return "soil";
   if (text.includes("transplant")) return "transplanting";
-  if (text.includes("warehouse") || text.includes("godown") || text.includes("cold storage") || text.includes("storage")) return "warehouse";
+  if (text.includes("drone")) return "drone";
+  if (text.includes("soil")) return "soil";
+  if (text.includes("driver") || text.includes("operator")) return "drivers";
+  if (text.includes("warehouse") || text.includes("godown") || text.includes("cold storage") || text.includes("storage")) {
+    return "warehouse";
+  }
+  if (text.includes("land") || text.includes("farmland") || text.includes("acre")) return "land";
+  if (/(labour|labor|manual)/.test(text)) return "labour";
   return "machinery";
 }

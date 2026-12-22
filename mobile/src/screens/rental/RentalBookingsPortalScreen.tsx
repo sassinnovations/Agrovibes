@@ -28,9 +28,11 @@ const IMPLEMENT = require("../../../assets/rentals/implement.png");
 const DRONE = require("../../../assets/rentals/drone.png");
 
 type PrimaryCategoryCard = {
-  id: "machinery" | "land" | "labour" | "drone";
-  titleKey: string;
-  subKey: string;
+  id: "machinery" | "land" | "labour" | "drone" | "drivers" | "warehouse" | "soil" | "transplanting";
+  titleKey?: string;
+  subKey?: string;
+  fallbackTitle: string;
+  fallbackSub: string;
   icon: keyof typeof MaterialCommunityIcons.glyphMap;
   accentBg: string;
 };
@@ -40,6 +42,8 @@ const PRIMARY_CATEGORIES: PrimaryCategoryCard[] = [
     id: "machinery",
     titleKey: "rentalsCatEquipment",
     subKey: "rentalsCatEquipmentSub",
+    fallbackTitle: "Machinery & Tools",
+    fallbackSub: "Tractors, pumps, rotavators & tools",
     icon: "tractor",
     accentBg: "rgba(201, 255, 53, 0.14)"
   },
@@ -47,13 +51,31 @@ const PRIMARY_CATEGORIES: PrimaryCategoryCard[] = [
     id: "land",
     titleKey: "rentalsCatLand",
     subKey: "rentalsCatLandSub",
+    fallbackTitle: "Farmland & Plots",
+    fallbackSub: "Fertile plots for seasonal farming",
     icon: "sprout",
     accentBg: "rgba(74, 222, 128, 0.14)"
+  },
+  {
+    id: "drivers",
+    fallbackTitle: "Drivers / Operators",
+    fallbackSub: "Skilled tractor & machine operators",
+    icon: "steering",
+    accentBg: "rgba(201, 255, 53, 0.12)"
+  },
+  {
+    id: "warehouse",
+    fallbackTitle: "Warehouses",
+    fallbackSub: "Crop storage & godown spaces",
+    icon: "warehouse",
+    accentBg: "rgba(96, 165, 250, 0.14)"
   },
   {
     id: "labour",
     titleKey: "rentalsCatLabour",
     subKey: "rentalsCatLabourSub",
+    fallbackTitle: "Farm Labour",
+    fallbackSub: "Sowing, weeding & harvest teams",
     icon: "account-hard-hat",
     accentBg: "rgba(250, 204, 21, 0.14)"
   },
@@ -61,8 +83,24 @@ const PRIMARY_CATEGORIES: PrimaryCategoryCard[] = [
     id: "drone",
     titleKey: "rentalsCatDrone",
     subKey: "rentalsCatDroneSub",
+    fallbackTitle: "Drone Services",
+    fallbackSub: "Crop spraying & field scouting",
     icon: "quadcopter",
     accentBg: "rgba(56, 189, 248, 0.14)"
+  },
+  {
+    id: "transplanting",
+    fallbackTitle: "Transplanting",
+    fallbackSub: "Paddy & seedling planting crews",
+    icon: "leaf",
+    accentBg: "rgba(74, 222, 128, 0.12)"
+  },
+  {
+    id: "soil",
+    fallbackTitle: "Soil & Crop Care",
+    fallbackSub: "Soil testing & nutrient reports",
+    icon: "flask-outline",
+    accentBg: "rgba(167, 139, 250, 0.14)"
   }
 ];
 
@@ -92,10 +130,32 @@ function bookingStatusColors(status: string) {
   if (s === "approved" || s === "confirmed" || s === "completed") {
     return { bg: "rgba(34, 197, 94, 0.16)", border: "rgba(34, 197, 94, 0.45)", text: "#86efac" };
   }
-  if (s === "rejected" || s === "declined" || s === "cancelled") {
+  if (s === "rejected" || s === "declined" || s === "cancelled" || s === "expired") {
     return { bg: "rgba(239, 68, 68, 0.16)", border: "rgba(239, 68, 68, 0.45)", text: "#fca5a5" };
   }
   return { bg: "rgba(250, 204, 21, 0.16)", border: "rgba(250, 204, 21, 0.45)", text: "#fde047" };
+}
+
+function formatBookingStatusLabel(status: string) {
+  const s = String(status || "pending").trim().toLowerCase();
+  if (s === "payment_pending") return "AWAITING PAYMENT";
+  return String(status || "pending").toUpperCase();
+}
+
+function formatBookingDateDisplay(raw: string) {
+  const clean = String(raw || "").trim();
+  if (!clean) return "Date not set";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    const parsed = new Date(`${clean}T00:00:00`);
+    if (Number.isFinite(parsed.getTime())) {
+      return parsed.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+    }
+  }
+  return clean;
+}
+
+function cleanBookingPlace(raw?: string) {
+  return String(raw || "").trim().replace(/,\s*$/, "");
 }
 
 type CustomerBookingItem = {
@@ -192,8 +252,17 @@ export function RentalBookingsPortalScreen() {
   );
 
   const near = { lat: locationLat, lng: locationLng };
-  const openCategory = (categoryId: string, sub?: string) =>
-    navigateToRentalCategory(categoryId, location, { ...near, sub });
+  const openCategory = (categoryId: string, sub?: string, focusListingId?: string) =>
+    navigateToRentalCategory(categoryId, location, { ...near, sub, focusListingId });
+
+  const categoryCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const row of liveListings) {
+      const catId = portalCategoryForListing(row.category, row.title);
+      map[catId] = (map[catId] ?? 0) + 1;
+    }
+    return map;
+  }, [liveListings]);
 
   const filteredExplore = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -203,14 +272,12 @@ export function RentalBookingsPortalScreen() {
 
   const filteredListings = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return liveListings.slice(0, 8);
-    return liveListings
-      .filter((row) =>
-        `${row.title} ${row.category} ${row.locationLabel || ""} ${row.providerName || ""}`
-          .toLowerCase()
-          .includes(needle)
-      )
-      .slice(0, 10);
+    if (!needle) return liveListings.slice(0, 12);
+    return liveListings.filter((row) =>
+      `${row.title} ${row.category} ${row.locationLabel || ""} ${row.providerName || ""}`
+        .toLowerCase()
+        .includes(needle)
+    );
   }, [liveListings, query]);
 
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
@@ -330,34 +397,51 @@ export function RentalBookingsPortalScreen() {
         </View>
 
         <View style={styles.catGrid}>
-          {PRIMARY_CATEGORIES.map((cat) => (
-            <Pressable
-              key={cat.id}
-              style={styles.catCard}
-              onPress={() => openCategory(cat.id)}
-              accessibilityRole="button"
-              accessibilityLabel={t(cat.titleKey)}
-            >
-              <View style={[styles.catIconWell, { backgroundColor: cat.accentBg }]}>
-                <MaterialCommunityIcons name={cat.icon} size={24} color={APP_LIME} />
-              </View>
-              <Text style={styles.catTitle} numberOfLines={1}>
-                {t(cat.titleKey)}
-              </Text>
-              <Text style={styles.catSub} numberOfLines={2}>
-                {t(cat.subKey)}
-              </Text>
-            </Pressable>
-          ))}
+          {PRIMARY_CATEGORIES.map((cat) => {
+            const count = categoryCounts[cat.id] ?? 0;
+            return (
+              <Pressable
+                key={cat.id}
+                style={styles.catCard}
+                onPress={() => openCategory(cat.id)}
+                accessibilityRole="button"
+                accessibilityLabel={cat.titleKey ? t(cat.titleKey) : cat.fallbackTitle}
+              >
+                <View style={styles.catCardTop}>
+                  <View style={[styles.catIconWell, { backgroundColor: cat.accentBg }]}>
+                    <MaterialCommunityIcons name={cat.icon} size={22} color={APP_LIME} />
+                  </View>
+                  {count > 0 ? (
+                    <View style={styles.catCountPill}>
+                      <Text style={styles.catCountText}>{count}</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={styles.catTitle} numberOfLines={1}>
+                  {cat.titleKey ? t(cat.titleKey) : cat.fallbackTitle}
+                </Text>
+                <Text style={styles.catSub} numberOfLines={2}>
+                  {cat.subKey ? t(cat.subKey) : cat.fallbackSub}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
 
         {filteredListings.length > 0 ? (
           <>
             <View style={styles.sectionHead}>
               <View>
-                <Text style={styles.sectionTitle}>{t("rentalsAvailableTitle")}</Text>
+                <Text style={styles.sectionTitle}>
+                  {query.trim() ? `Matching Rentals (${filteredListings.length})` : t("rentalsAvailableTitle")}
+                </Text>
                 <Text style={styles.sectionSub}>{t("rentalsAvailableSub")}</Text>
               </View>
+              {liveListings.length > 0 ? (
+                <Pressable onPress={() => openCategory("all")} hitSlop={8}>
+                  <Text style={styles.viewAll}>{t("rentalsViewAll")} →</Text>
+                </Pressable>
+              ) : null}
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.liveRow}>
               {filteredListings.map((item) => {
@@ -365,14 +449,14 @@ export function RentalBookingsPortalScreen() {
                 const fallback = RENTAL_CATALOG_SUBS[catId]?.[0]?.image ?? RED_TRACTOR;
                 const imgUri = String(item.imageUrl || "").trim();
                 const distance = Number(item.distanceKm);
-                const placeText = [item.locationLabel, Number.isFinite(distance) ? `${distance} km` : ""]
+                const placeText = [cleanBookingPlace(item.locationLabel || ""), Number.isFinite(distance) ? `${distance} km` : ""]
                   .filter(Boolean)
                   .join(" · ");
                 return (
                   <Pressable
                     key={item.id}
                     style={styles.liveCard}
-                    onPress={() => openCategory(catId)}
+                    onPress={() => openCategory(catId, undefined, String(item.id))}
                     accessibilityRole="button"
                     accessibilityLabel={item.title}
                   >
@@ -402,32 +486,38 @@ export function RentalBookingsPortalScreen() {
           </>
         ) : null}
 
-        <View style={styles.sectionHead}>
-          <Text style={styles.sectionTitle}>Explore Equipment</Text>
-          <Pressable onPress={() => openCategory("all")} hitSlop={8}>
-            <Text style={styles.viewAll}>{t("rentalsViewAll")} →</Text>
-          </Pressable>
-        </View>
+        {query.trim().length > 0 && filteredListings.length === 0 && filteredExplore.length === 0 ? (
+          <Text style={styles.empty}>No rentals match "{query.trim()}".</Text>
+        ) : null}
 
-        {filteredExplore.length === 0 ? <Text style={styles.empty}>No rentals match that search.</Text> : null}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cardRow}>
-          {filteredExplore.map((item) => (
-            <Pressable
-              key={item.id}
-              style={styles.photoCard}
-              onPress={() => openCategory(item.categoryId, item.sub)}
-              accessibilityRole="button"
-              accessibilityLabel={item.title}
-            >
-              <Image source={item.image} style={styles.photo} resizeMode="cover" />
-              <LinearGradient colors={["transparent", "rgba(0,0,0,0.84)"]} style={styles.photoShade} />
-              <View style={styles.photoFooter}>
-                <Text style={styles.photoTitle}>{item.title}</Text>
-                <Ionicons name="arrow-forward-circle" size={20} color={APP_LIME} />
-              </View>
-            </Pressable>
-          ))}
-        </ScrollView>
+        {filteredExplore.length > 0 ? (
+          <>
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>Explore Equipment</Text>
+              <Pressable onPress={() => openCategory("all")} hitSlop={8}>
+                <Text style={styles.viewAll}>{t("rentalsViewAll")} →</Text>
+              </Pressable>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cardRow}>
+              {filteredExplore.map((item) => (
+                <Pressable
+                  key={item.id}
+                  style={styles.photoCard}
+                  onPress={() => openCategory(item.categoryId, item.sub)}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.title}
+                >
+                  <Image source={item.image} style={styles.photo} resizeMode="cover" />
+                  <LinearGradient colors={["transparent", "rgba(0,0,0,0.84)"]} style={styles.photoShade} />
+                  <View style={styles.photoFooter}>
+                    <Text style={styles.photoTitle}>{item.title}</Text>
+                    <Ionicons name="arrow-forward-circle" size={20} color={APP_LIME} />
+                  </View>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </>
+        ) : null}
 
         <View style={styles.trustStrip}>
           <View style={styles.trustItem}>
@@ -491,13 +581,13 @@ export function RentalBookingsPortalScreen() {
                       {booking.title}
                     </Text>
                     <Text style={styles.bookingMeta} numberOfLines={1}>
-                      {booking.date || "Date not set"}
-                      {booking.location ? ` · ${booking.location}` : ""}
+                      {formatBookingDateDisplay(booking.date)}
+                      {cleanBookingPlace(booking.location) ? ` · ${cleanBookingPlace(booking.location)}` : ""}
                     </Text>
                   </View>
                   <View style={[styles.statusPill, { backgroundColor: colors.bg, borderColor: colors.border }]}>
                     <Text style={[styles.statusText, { color: colors.text }]}>
-                      {String(booking.status || "pending").toUpperCase()}
+                      {formatBookingStatusLabel(booking.status)}
                     </Text>
                   </View>
                 </Pressable>
@@ -564,15 +654,15 @@ export function RentalBookingsPortalScreen() {
                 <View style={styles.detailBox}>
                   <Text style={styles.detailRowText}>
                     <Text style={styles.detailRowLabel}>Status: </Text>
-                    {String(selectedBooking.status || "pending").toUpperCase()}
+                    {formatBookingStatusLabel(selectedBooking.status)}
                   </Text>
                   <Text style={styles.detailRowText}>
                     <Text style={styles.detailRowLabel}>Date: </Text>
-                    {selectedBooking.date || "Not set"}
+                    {formatBookingDateDisplay(selectedBooking.date)}
                   </Text>
                   <Text style={styles.detailRowText}>
                     <Text style={styles.detailRowLabel}>Location: </Text>
-                    {selectedBooking.location || "On-site"}
+                    {cleanBookingPlace(selectedBooking.location) || "On-site"}
                   </Text>
                   {selectedBooking.note ? (
                     <Text style={styles.detailRowText}>
@@ -747,17 +837,34 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.08)",
-    padding: 14,
-    minHeight: 112
+    padding: 13,
+    minHeight: 104
+  },
+  catCardTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8
   },
   catIconWell: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 10
+    justifyContent: "center"
   },
+  catCountPill: {
+    minWidth: 22,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    backgroundColor: "rgba(201, 255, 53, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.35)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  catCountText: { color: APP_LIME, fontSize: 11, fontWeight: "800" },
   catTitle: { color: "#ffffff", fontSize: 15, fontWeight: "800" },
   catSub: { color: APP_TEXT_MUTED, fontSize: 12, marginTop: 3, lineHeight: 16 },
   liveRow: { gap: 12, paddingRight: 8 },

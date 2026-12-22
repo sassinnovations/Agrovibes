@@ -44,7 +44,8 @@ export const RENTAL_CATALOG_SUBS: Record<string, RentalCatalogSub[]> = {
   machinery: [
     { id: "tractors", label: "Tractors", image: tractor },
     { id: "harvesters", label: "Harvesters", image: equipment },
-    { id: "implements", label: "Implements", image: usedGear }
+    { id: "implements", label: "Implements", image: usedGear },
+    { id: "used", label: "Used Gear", image: usedGear }
   ],
   land: [
     { id: "farmland", label: "Farmland", image: crop },
@@ -55,7 +56,7 @@ export const RENTAL_CATALOG_SUBS: Record<string, RentalCatalogSub[]> = {
     { id: "report", label: "Report", image: sprayReport }
   ],
   drivers: [
-    { id: "operators", label: "Operators", image: operator },
+    { id: "operators", label: "Operators", image: timeslot },
     { id: "slots", label: "Time slots", image: timeslot }
   ],
   labour: [
@@ -67,7 +68,7 @@ export const RENTAL_CATALOG_SUBS: Record<string, RentalCatalogSub[]> = {
     { id: "field", label: "Field map", image: fieldMap }
   ],
   transplanting: [
-    { id: "paddy", label: "Paddy", image: crop },
+    { id: "paddy", label: "Paddy", image: fieldMap },
     { id: "nursery", label: "Nursery", image: greenhouse }
   ],
   warehouse: [{ id: "storage", label: "Storage", image: greenhouse }]
@@ -78,11 +79,13 @@ export function rentalSubCategoryForListing(category: string, title: string, por
   if (portalCategoryId === "machinery") {
     if (/\bused\b|refurbished|second[- ]hand/.test(text)) return "used";
     if (text.includes("harvest")) return "harvesters";
-    if (text.includes("tractor") || text.includes("rotavator") || text.includes("plough") || text.includes("thresher")) {
+    if (text.includes("tractor") || text.includes("thresher")) {
       return "tractors";
     }
     if (
       text.includes("implement") ||
+      text.includes("rotavator") ||
+      text.includes("plough") ||
       text.includes("drill") ||
       text.includes("sprayer") ||
       text.includes("pump") ||
