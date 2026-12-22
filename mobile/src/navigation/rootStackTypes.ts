@@ -52,7 +52,7 @@ export type RootStackParamList = {
   EditProfile: undefined;
   Weather: undefined;
   DiscoverSearch: undefined;
-  RentalCategory: { categoryId: string; location: string; lat?: number; lng?: number; sub?: string };
+  RentalCategory: { categoryId: string; location: string; lat?: number; lng?: number; sub?: string; focusListingId?: string };
   RentalBooking: { listingId: string; title: string; category: string; location: string };
   RentalCart: { location?: string } | undefined;
   PlantHealth: undefined;
