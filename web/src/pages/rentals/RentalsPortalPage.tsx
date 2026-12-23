@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import {
@@ -6,7 +6,7 @@ import {
   fetchMyRentalBookings,
   type CustomerRentalBooking
 } from "../../api/rentals";
-import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
+import { LocationMapPicker, reverseGeocodeLocation } from "../../components/profile/LocationMapPicker";
 import { useProviderJourney } from "../../components/provider/useProviderJourney";
 import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
@@ -75,9 +75,10 @@ export function RentalsPortalPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const savedPlace = readRentalPlace();
-  const [location, setLocation] = useState(savedPlace?.label || user?.locationLabel?.trim() || "Add location");
+  const [location, setLocation] = useState(savedPlace?.label || user?.locationLabel?.trim() || "Finding current location…");
   const [lat, setLat] = useState<number | null>(savedPlace?.lat ?? user?.locationLat ?? null);
   const [lng, setLng] = useState<number | null>(savedPlace?.lng ?? user?.locationLng ?? null);
+  const locationManuallyChanged = useRef(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [bookings, setBookings] = useState<CustomerRentalBooking[]>([]);
@@ -86,20 +87,40 @@ export function RentalsPortalPage() {
   const [payNotice, setPayNotice] = useState("");
 
   useEffect(() => {
-    if (location !== "Add location") return;
-    const saved = readRentalPlace();
-    if (saved?.label) {
-      setLocation(saved.label);
-      setLat(saved.lat);
-      setLng(saved.lng);
+    if (!navigator.geolocation) {
+      if (!savedPlace?.label && !user?.locationLabel?.trim()) setLocation("Location unavailable — choose an area");
       return;
     }
-    const profile = user?.locationLabel?.trim();
-    if (!profile) return;
-    setLocation(profile);
-    setLat(user?.locationLat ?? null);
-    setLng(user?.locationLng ?? null);
-  }, [location, user?.locationLabel, user?.locationLat, user?.locationLng]);
+    let active = true;
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const nextLat = position.coords.latitude;
+        const nextLng = position.coords.longitude;
+        if (active && !locationManuallyChanged.current) {
+          setLocation("Current location");
+          setLat(nextLat);
+          setLng(nextLng);
+          writeRentalPlace({ label: "Current location", lat: nextLat, lng: nextLng });
+        }
+        void reverseGeocodeLocation(nextLat, nextLng).then((label) => {
+          if (!active || locationManuallyChanged.current) return;
+          setLocation(label);
+          setLat(nextLat);
+          setLng(nextLng);
+          writeRentalPlace({ label, lat: nextLat, lng: nextLng });
+        });
+      },
+      () => {
+        if (active && !locationManuallyChanged.current && !savedPlace?.label && !user?.locationLabel?.trim()) {
+          setLocation("Location unavailable — choose an area");
+        }
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 120000 }
+    );
+    return () => { active = false; };
+  // Read saved/profile values once when the Rentals page opens; current location takes priority when available.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const reloadBookings = async () => {
     if (!token) return;
@@ -145,7 +166,9 @@ export function RentalsPortalPage() {
   }, [query]);
   const place = (categoryId: string, sub?: string) => {
     const params = new URLSearchParams();
-    if (location && location !== "Add location") params.set("location", location);
+    if (location && !["Add location", "Finding current location…", "Current location", "Location unavailable — choose an area"].includes(location)) {
+      params.set("location", location);
+    }
     if (lat != null && lng != null) {
       params.set("lat", String(lat));
       params.set("lng", String(lng));
@@ -219,6 +242,7 @@ export function RentalsPortalPage() {
         lng={lng}
         onClose={() => setMapOpen(false)}
         onSelect={(value) => {
+          locationManuallyChanged.current = true;
           setLocation(value.label);
           setLat(value.lat);
           setLng(value.lng);
