@@ -18,10 +18,15 @@ export type RentalLocationSource = "gps" | "manual" | "none";
 
 const MOVEMENT_THRESHOLD_KM = 0.25;
 const EXACT_ACCURACY_METERS = 250;
-const COARSE_FALLBACK_DELAY_MS = 3500;
 const DETECT_WATCHDOG_MS = 25000;
 
-function buildNativeGpsBridgeHtml() {
+function cleanGoogleFormattedAddress(raw: string) {
+  return String(raw || "")
+    .replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4},?\s*/i, "")
+    .trim();
+}
+
+function buildNativeGpsBridgeHtml(initialKey: string) {
   return `<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"/></head>
@@ -29,10 +34,11 @@ function buildNativeGpsBridgeHtml() {
 <script>
 (function() {
   var watchId = null;
-  var coarseTimer = null;
   var retryWatchTimer = null;
-  var gotHighAcc = false;
   var lastStartedAt = 0;
+  var mapsKey = ${JSON.stringify(initialKey || "")};
+  var mapsLoading = false;
+  var geocoder = null;
   var EXACT_M = ${EXACT_ACCURACY_METERS};
 
   function send(payload) {
@@ -43,22 +49,89 @@ function buildNativeGpsBridgeHtml() {
     } catch (e) {}
   }
 
-  function clearTimers() {
-    if (coarseTimer) { clearTimeout(coarseTimer); coarseTimer = null; }
-    if (retryWatchTimer) { clearTimeout(retryWatchTimer); retryWatchTimer = null; }
+  function ensureMapsGeocoder(cb, tries) {
+    var count = tries || 0;
+    if (geocoder) { cb(geocoder); return; }
+    if (window.google && window.google.maps && window.google.maps.Geocoder) {
+      geocoder = new window.google.maps.Geocoder();
+      cb(geocoder);
+      return;
+    }
+    if (!mapsKey || count > 12) { cb(null); return; }
+    if (mapsLoading) {
+      setTimeout(function() { ensureMapsGeocoder(cb, count + 1); }, 250);
+      return;
+    }
+    mapsLoading = true;
+    window.__rentalGeoReady = function() {
+      mapsLoading = false;
+      if (window.google && window.google.maps && window.google.maps.Geocoder) {
+        geocoder = new window.google.maps.Geocoder();
+      }
+      cb(geocoder);
+    };
+    var s = document.createElement("script");
+    s.async = true;
+    s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(mapsKey) + "&callback=__rentalGeoReady";
+    s.onerror = function() { mapsLoading = false; cb(null); };
+    document.head.appendChild(s);
+  }
+
+  window.setRentalMapsKey = function(nextKey) {
+    if (nextKey && nextKey !== mapsKey) {
+      mapsKey = String(nextKey);
+      ensureMapsGeocoder(function() {});
+    }
+  };
+
+  function cleanAddr(raw) {
+    return String(raw || "").replace(/^[A-Z0-9]{4,8}\\+[A-Z0-9]{2,4},?\\s*/i, "").trim();
+  }
+
+  function pickGoogleAddress(results) {
+    if (!results || !results.length) return "";
+    var fineTypes = [
+      "street_address", "premise", "subpremise", "establishment",
+      "point_of_interest", "sublocality", "sublocality_level_1",
+      "sublocality_level_2", "neighborhood", "locality"
+    ];
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i];
+      var types = r && r.types ? r.types : [];
+      var purePlus = types.length === 1 && types[0] === "plus_code";
+      var isFine = types.some(function(t) { return fineTypes.indexOf(t) !== -1; });
+      if (!purePlus && isFine && r.formatted_address) {
+        var cleaned = cleanAddr(r.formatted_address);
+        if (cleaned && cleaned.indexOf(",") !== -1) return cleaned;
+      }
+    }
+    for (var j = 0; j < results.length; j++) {
+      var r2 = results[j];
+      var t2 = r2 && r2.types ? r2.types : [];
+      if (!(t2.length === 1 && t2[0] === "plus_code") && r2.formatted_address) {
+        var c2 = cleanAddr(r2.formatted_address);
+        if (c2 && c2.indexOf(",") !== -1) return c2;
+      }
+    }
+    return cleanAddr((results[0] && results[0].formatted_address) || "");
   }
 
   function emitPos(pos, requestedHigh, fromWatch) {
     if (!pos || !pos.coords) return;
+    var lat = pos.coords.latitude;
+    var lng = pos.coords.longitude;
     var acc = typeof pos.coords.accuracy === "number" && isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
     var isExact = Boolean(requestedHigh) && (acc === null || acc <= EXACT_M);
-    if (isExact) gotHighAcc = true;
-    send({
-      t: fromWatch ? "watch" : "pos",
-      lat: pos.coords.latitude,
-      lng: pos.coords.longitude,
-      acc: acc,
-      exact: isExact
+    // Match web LocationMapPicker: reverse-geocode directly using Google Maps JS Geocoder inside the WebView origin.
+    ensureMapsGeocoder(function(gc) {
+      if (!gc) {
+        send({ t: fromWatch ? "watch" : "pos", lat: lat, lng: lng, acc: acc, exact: isExact, address: "" });
+        return;
+      }
+      gc.geocode({ location: { lat: lat, lng: lng } }, function(results, status) {
+        var addr = status === "OK" ? pickGoogleAddress(results) : "";
+        send({ t: fromWatch ? "watch" : "pos", lat: lat, lng: lng, acc: acc, exact: isExact, address: addr });
+      });
     });
   }
 
@@ -79,7 +152,7 @@ function buildNativeGpsBridgeHtml() {
           }, 3000);
         }
       },
-      { enableHighAccuracy: true, timeout: 60000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 }
     );
   }
 
@@ -87,69 +160,37 @@ function buildNativeGpsBridgeHtml() {
     var now = Date.now();
     if (!force && now - lastStartedAt < 1500) return;
     lastStartedAt = now;
-    gotHighAcc = false;
-    clearTimers();
+    if (retryWatchTimer) { clearTimeout(retryWatchTimer); retryWatchTimer = null; }
     if (!navigator.geolocation) {
       send({ t: "err", code: 2, message: "Geolocation unsupported" });
       return;
     }
-    var settledAny = false;
-    var highDone = false;
-    var coarseDone = false;
-    var lastErr = null;
+    if (mapsKey) ensureMapsGeocoder(function() {});
 
-    function maybeFail() {
-      if (settledAny || !highDone || !coarseDone) return;
-      var code = lastErr && typeof lastErr.code === "number" ? lastErr.code : 2;
-      send({ t: "err", code: code, message: (lastErr && lastErr.message) || "" });
-    }
-
-    function runCoarseFallback() {
-      if (settledAny || gotHighAcc || coarseDone) return;
-      navigator.geolocation.getCurrentPosition(
-        function(pos) {
-          coarseDone = true;
-          if (!gotHighAcc) {
-            settledAny = true;
-            emitPos(pos, false, false);
-          }
-        },
-        function(err) {
-          coarseDone = true;
-          if (err && err.code === 1) {
-            settledAny = true;
-            send({ t: "err", code: 1, message: (err && err.message) || "" });
-            return;
-          }
-          lastErr = lastErr || err;
-          maybeFail();
-        },
-        { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
-      );
-    }
-
-    // Request exact GPS first and start a parallel network fix at 1.5s if GPS takes longer indoors.
+    // Match web LocationMapPicker: high accuracy (12s, maximumAge 0) first; only fall back to coarse if high accuracy fails.
     navigator.geolocation.getCurrentPosition(
       function(pos) {
-        highDone = true;
-        settledAny = true;
         emitPos(pos, true, false);
       },
       function(err) {
-        highDone = true;
         if (err && err.code === 1) {
-          settledAny = true;
           send({ t: "err", code: 1, message: (err && err.message) || "" });
           return;
         }
-        lastErr = err;
-        runCoarseFallback();
-        maybeFail();
+        navigator.geolocation.getCurrentPosition(
+          function(pos) {
+            emitPos(pos, false, false);
+          },
+          function(fallbackErr) {
+            var code = fallbackErr && typeof fallbackErr.code === "number" ? fallbackErr.code : 2;
+            send({ t: "err", code: code, message: (fallbackErr && fallbackErr.message) || "" });
+          },
+          { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+        );
       },
-      { enableHighAccuracy: true, timeout: 22000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
 
-    coarseTimer = setTimeout(runCoarseFallback, ${COARSE_FALLBACK_DELAY_MS});
     armWatch();
   };
 
@@ -185,7 +226,6 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
   const mapsKeyRef = useRef("");
   const webViewRef = useRef<WebView>(null);
   const watchIdRef = useRef<number | null>(null);
-  const coarseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const watchRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detectWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const coordsRef = useRef<{ lat: number | null; lng: number | null }>({ lat: null, lng: null });
@@ -215,6 +255,11 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
         const nextKey = String(cfg?.key || "").trim();
         const prevKey = mapsKeyRef.current;
         mapsKeyRef.current = nextKey;
+        if (nextKey) {
+          webViewRef.current?.injectJavaScript(
+            `if (window.setRentalMapsKey) window.setRentalMapsKey(${JSON.stringify(nextKey)}); true;`
+          );
+        }
         const { lat: curLat, lng: curLng } = coordsRef.current;
         if (nextKey && !prevKey && curLat != null && curLng != null && !manualOverrideRef.current && !hasResolvedAddressRef.current) {
           const exactLabel = await reverseGeocodeExactLabel(curLat, curLng, nextKey).catch(() => null);
@@ -235,7 +280,7 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
     async (
       nextLat: number,
       nextLng: number,
-      options?: { fromWatch?: boolean; exact?: boolean; accuracy?: number | null }
+      options?: { fromWatch?: boolean; exact?: boolean; accuracy?: number | null; address?: string }
     ) => {
       if (!Number.isFinite(nextLat) || !Number.isFinite(nextLng)) return;
       const fromWatch = Boolean(options?.fromWatch);
@@ -292,6 +337,16 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
       setSource("gps");
       setStatus("ready");
       setErrorMessage("");
+
+      const bridgeAddress = cleanGoogleFormattedAddress(options?.address || "");
+      if (bridgeAddress) {
+        ++reverseReqIdRef.current;
+        hasResolvedAddressRef.current = true;
+        reverseAttemptKeyRef.current = `${nextLat.toFixed(3)},${nextLng.toFixed(3)}:true`;
+        setLabel(bridgeAddress);
+        void writeRentalPlace({ label: bridgeAddress, lat: nextLat, lng: nextLng }).catch(() => {});
+        return;
+      }
 
       const fallbackLabel = `${nextLat.toFixed(4)}, ${nextLng.toFixed(4)}`;
       let key = mapsKeyRef.current;
@@ -362,10 +417,6 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
 
   const clearWebWatch = useCallback(() => {
     clearDetectWatchdog();
-    if (coarseTimerRef.current) {
-      clearTimeout(coarseTimerRef.current);
-      coarseTimerRef.current = null;
-    }
     if (watchRetryTimerRef.current) {
       clearTimeout(watchRetryTimerRef.current);
       watchRetryTimerRef.current = null;
@@ -439,10 +490,9 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
       if (geo && typeof geo.getCurrentPosition === "function") {
         clearWebWatch();
         armDetectWatchdog();
-        let resolvedAny = false;
+        // Match web LocationMapPicker: high accuracy (12s, maximumAge 0) first; coarse only if high accuracy fails.
         geo.getCurrentPosition(
           (pos) => {
-            resolvedAny = true;
             void applyDetectedCoords(pos.coords.latitude, pos.coords.longitude, {
               fromWatch: false,
               exact: true,
@@ -452,49 +502,25 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
           (err) => {
             const code = typeof err?.code === "number" ? err.code : 2;
             if (code === 1) {
-              resolvedAny = true;
               handleGeoError(1);
               return;
             }
-            if (!resolvedAny) {
-              geo.getCurrentPosition(
-                (pos) => {
-                  resolvedAny = true;
-                  void applyDetectedCoords(pos.coords.latitude, pos.coords.longitude, {
-                    fromWatch: false,
-                    exact: false,
-                    accuracy: pos.coords.accuracy
-                  });
-                },
-                (retryErr) => {
-                  if (!resolvedAny) {
-                    handleGeoError(typeof retryErr?.code === "number" ? retryErr.code : 2);
-                  }
-                },
-                { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
-              );
-            }
-          },
-          { enableHighAccuracy: true, timeout: 22000, maximumAge: 0 }
-        );
-
-        coarseTimerRef.current = setTimeout(() => {
-          if (resolvedAny || gotExactRef.current) return;
-          geo.getCurrentPosition(
-            (pos) => {
-              if (!gotExactRef.current) {
-                resolvedAny = true;
+            geo.getCurrentPosition(
+              (pos) => {
                 void applyDetectedCoords(pos.coords.latitude, pos.coords.longitude, {
                   fromWatch: false,
                   exact: false,
                   accuracy: pos.coords.accuracy
                 });
-              }
-            },
-            () => {},
-            { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
-          );
-        }, COARSE_FALLBACK_DELAY_MS);
+              },
+              (retryErr) => {
+                handleGeoError(typeof retryErr?.code === "number" ? retryErr.code : 2);
+              },
+              { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+            );
+          },
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
 
         const armWatch = () => {
           if (typeof geo.watchPosition !== "function") return;
@@ -519,7 +545,7 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
                 }, 3000);
               }
             },
-            { enableHighAccuracy: true, timeout: 60000, maximumAge: 0 }
+            { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 }
           );
         };
         armWatch();
@@ -589,7 +615,10 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
     void startDetection(true);
   }, [startDetection]);
 
-  const nativeHtml = useRef(buildNativeGpsBridgeHtml()).current;
+  const nativeHtml = React.useMemo(
+    () => buildNativeGpsBridgeHtml(mapsKeyRef.current),
+    [bridgeRunId]
+  );
   const gpsBridgeElement =
     Platform.OS !== "web" && nativeBridgeActive
       ? React.createElement(
@@ -626,12 +655,14 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
                   acc?: number | null;
                   code?: number;
                   exact?: boolean;
+                  address?: string;
                 };
                 if ((msg?.t === "pos" || msg?.t === "watch") && msg.lat != null && msg.lng != null) {
                   void applyDetectedCoords(Number(msg.lat), Number(msg.lng), {
                     fromWatch: msg.t === "watch",
                     exact: Boolean(msg.exact),
-                    accuracy: msg.acc != null ? Number(msg.acc) : null
+                    accuracy: msg.acc != null ? Number(msg.acc) : null,
+                    address: msg.address
                   });
                 } else if (msg?.t === "err") {
                   handleGeoError(Number(msg.code) || 2);
