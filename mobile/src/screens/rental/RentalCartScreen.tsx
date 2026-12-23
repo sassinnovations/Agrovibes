@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -10,13 +10,22 @@ import { LocationMapPicker } from "../../components/LocationMapPicker";
 import { useLanguage } from "../../localization/LanguageContext";
 import type { RootStackParamList } from "../../navigation/rootStackTypes";
 import { useAndroidNestedStackBack } from "../../navigation/useAndroidScreenBack";
-import { fetchPayUStatus, fetchRentalListings, startPayUCheckout } from "../../services/api";
+import {
+  fetchMyRentalBookings,
+  fetchPayUStatus,
+  fetchRentalListings,
+  startBookingPayment,
+  startPayUCheckout,
+  type CustomerRentalBooking
+} from "../../services/api";
+import { getServerNow } from "../../services/serverClock";
 import { addCustomerBooking } from "../../services/providerWorkflow";
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../theme/appColors";
 import { saveCustomerRentalBooking, uploadCustomerBookings } from "./customerRentalBookings";
 import { BookingDateField } from "./BookingDateField";
 import { portalCategoryForListing } from "./rentalCategories";
 import { catalogItemById, RENTAL_CATALOG_SUBS } from "./rentalCatalog";
+import { isoToDisplayDate, minutesLeft } from "./rentalBookingTime";
 import {
   clearRentalCart,
   getRentalCart,
@@ -52,6 +61,8 @@ export function RentalCartScreen() {
   useAndroidNestedStackBack();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, "RentalCart">>();
+  const bookingIdParam = Number(route.params?.bookingId);
+  const isBookingPayment = Number.isFinite(bookingIdParam) && bookingIdParam > 0;
   const { user, token } = useAuth();
   const { t } = useLanguage();
   const initialPlace =
@@ -59,6 +70,9 @@ export function RentalCartScreen() {
       ? route.params.location
       : user?.locationLabel?.trim() || "";
   const [lines, setLines] = useState<RentalCartLine[]>([]);
+  const [bookingPayment, setBookingPayment] = useState<CustomerRentalBooking | null>(null);
+  const [bookingLoading, setBookingLoading] = useState(isBookingPayment);
+  const [clock, setClock] = useState(getServerNow);
   const [place, setPlace] = useState(initialPlace);
   const [placeLat, setPlaceLat] = useState<number | null>(user?.locationLat ?? null);
   const [placeLng, setPlaceLng] = useState<number | null>(user?.locationLng ?? null);
@@ -75,9 +89,44 @@ export function RentalCartScreen() {
   const [payuTxn, setPayuTxn] = useState("");
   const paidTxn = useRef("");
 
+  useEffect(() => {
+    if (!isBookingPayment) return;
+    setClock(getServerNow());
+    const timer = setInterval(() => setClock(getServerNow()), 15_000);
+    return () => clearInterval(timer);
+  }, [isBookingPayment]);
+
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      if (isBookingPayment) {
+        if (!token) {
+          setBookingLoading(false);
+          return () => {
+            active = false;
+          };
+        }
+        setBookingLoading(true);
+        void fetchMyRentalBookings(token)
+          .then(({ bookings }) => {
+            if (!active) return;
+            setClock(getServerNow());
+            const found = (bookings || []).find((b) => Number(b.id) === bookingIdParam) || null;
+            setBookingPayment(found);
+            if (found && ["confirmed", "completed", "paid"].includes(String(found.status || "").toLowerCase())) {
+              setDone(true);
+            }
+          })
+          .catch((err) => {
+            if (active) setError(err instanceof Error ? err.message : "Could not load this booking.");
+          })
+          .finally(() => {
+            if (active) setBookingLoading(false);
+          });
+        return () => {
+          active = false;
+        };
+      }
       void (async () => {
         const next = await getRentalCart();
         if (!active) return;
@@ -95,13 +144,77 @@ export function RentalCartScreen() {
       return () => {
         active = false;
       };
-    }, [token])
+    }, [bookingIdParam, isBookingPayment, token])
   );
 
   const subtotal = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const bookingAmount = Number(bookingPayment?.amount);
+  const payableTotal = isBookingPayment ? (Number.isFinite(bookingAmount) && bookingAmount > 0 ? bookingAmount : 0) : subtotal;
+  const bookingStatus = String(bookingPayment?.status || "").toLowerCase();
+  const bookingMinutesLeft = bookingPayment ? minutesLeft(bookingPayment.paymentDueAt, clock) : null;
+  const bookingExpired =
+    Boolean(bookingPayment) &&
+    (bookingStatus === "expired" || (bookingStatus === "payment_pending" && bookingMinutesLeft === 0));
+  const bookingAlreadyConfirmed =
+    Boolean(bookingPayment) && ["confirmed", "completed", "paid"].includes(bookingStatus);
+  const bookingCanPay =
+    Boolean(bookingPayment) && bookingStatus === "payment_pending" && !bookingExpired && !done;
 
   const createBooking = async () => {
-    if (!lines.length || busy) return;
+    if (busy) return;
+    if (isBookingPayment) {
+      if (!bookingPayment) {
+        setError("This booking could not be found. Return to Rentals and open it again.");
+        return;
+      }
+      if (bookingExpired) {
+        setError("The 30-minute payment window has expired. Request a new booking.");
+        return;
+      }
+      if (!bookingCanPay) {
+        setError("This booking is not waiting for payment.");
+        return;
+      }
+      if (!paymentMethod) {
+        setError("Choose a payment method.");
+        return;
+      }
+      if (payableTotal < 1) {
+        setError("The booking amount is not available for payment.");
+        return;
+      }
+      const email = payEmail.trim();
+      if (!isEmail(email)) {
+        setError("Enter a valid email for PayU, such as name@gmail.com.");
+        return;
+      }
+      if (!token) {
+        setError("Sign in again to complete this payment.");
+        return;
+      }
+      setError("");
+      setBusy(true);
+      try {
+        const started = await startBookingPayment(token, bookingPayment.id, {
+          method: paymentMethod,
+          returnUrl:
+            Platform.OS === "web" && typeof window !== "undefined"
+              ? `${window.location.origin}/rentals`
+              : "https://www.cropvibe.com",
+          email,
+          firstname: user?.fullName?.trim() || "Customer",
+          phone: user?.phone || ""
+        });
+        setPayuTxn(started.txnid);
+        setPayuUrl(started.startUrl);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not start payment.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (!lines.length) return;
     if (!date.trim()) {
       setError("Select a date.");
       return;
@@ -160,10 +273,17 @@ export function RentalCartScreen() {
     try {
       const result = await fetchPayUStatus(token, txnid);
       if (result.payment.status !== "success") {
-        setError("PayU did not complete the payment. Your cart is still here.");
+        setError("PayU did not complete the payment. Your booking has not been charged.");
         return;
       }
       paidTxn.current = txnid;
+      if (isBookingPayment) {
+        const refreshed = await fetchMyRentalBookings(token).catch(() => null);
+        const updated = (refreshed?.bookings || []).find((b) => Number(b.id) === bookingIdParam);
+        if (updated) setBookingPayment(updated);
+        setDone(true);
+        return;
+      }
       for (const line of lines) {
         const title = line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title;
         await saveCustomerRentalBooking({
@@ -198,14 +318,16 @@ export function RentalCartScreen() {
     }
   };
 
+  const showCheckoutControls = isBookingPayment ? bookingCanPay : lines.length > 0;
+
   return (
     <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <Pressable style={styles.roundBtn} onPress={() => navigation.goBack()} accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={20} color={APP_TEXT} />
         </Pressable>
-        <Text style={styles.headerTitle}>{t("rentalsCartTitle")}</Text>
-        {lines.length > 0 ? (
+        <Text style={styles.headerTitle}>{isBookingPayment ? "Complete payment" : t("rentalsCartTitle")}</Text>
+        {!isBookingPayment && lines.length > 0 ? (
           <Pressable
             style={styles.roundBtn}
             onPress={() => {
@@ -224,8 +346,51 @@ export function RentalCartScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-        {done ? <Text style={styles.done}>Booking created for {date} at {time}.</Text> : null}
-        {lines.length === 0 && !done ? (
+        {done ? (
+          <View style={styles.confirmBanner}>
+            <Ionicons name="checkmark-circle" size={22} color={APP_LIME} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.done}>
+                {isBookingPayment
+                  ? "Payment received. Your booking is confirmed."
+                  : `Booking created for ${date} at ${time}.`}
+              </Text>
+              <Pressable
+                style={styles.viewBookingsLink}
+                onPress={() =>
+                  navigation.navigate("Main", {
+                    screen: "Search",
+                    params: { focusBookings: true, focusTitle: bookingPayment?.title, navNonce: Date.now() }
+                  })
+                }
+              >
+                <Text style={styles.viewBookingsLinkText}>View My Bookings →</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
+        {isBookingPayment && bookingLoading ? (
+          <View style={styles.emptyCard}>
+            <ActivityIndicator size="small" color={APP_LIME} />
+            <Text style={styles.empty}>Loading booking details…</Text>
+          </View>
+        ) : null}
+
+        {isBookingPayment && !bookingLoading && !bookingPayment && !done ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>Booking not found</Text>
+            <Text style={styles.empty}>Return to Rentals and open this booking again.</Text>
+            <Pressable
+              style={styles.browseBtn}
+              onPress={() => navigation.navigate("Main", { screen: "Search" })}
+            >
+              <Text style={styles.browseBtnText}>{t("rentalsCartBrowseBtn")}</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {!isBookingPayment && lines.length === 0 && !done ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconWell}>
               <Ionicons name="cart-outline" size={28} color={APP_LIME} />
@@ -240,54 +405,102 @@ export function RentalCartScreen() {
             </Pressable>
           </View>
         ) : null}
-        {lines.map((line) => {
-          const uploaded = String(line.imageUrl || "").trim();
-          const catalog = catalogItemById(line.listingId);
-          const categoryId = portalCategoryForListing(line.category, line.title);
-          const fallback = RENTAL_CATALOG_SUBS[categoryId]?.[0]?.image ?? RENTAL_CATALOG_SUBS.machinery[0].image;
-          const photo = uploaded ? { uri: uploaded } : catalog?.image ?? fallback;
-          return (
-            <View key={lineKey(line)} style={styles.itemCard}>
-              <View style={styles.itemCopy}>
-                <Text style={styles.itemTitle}>{line.title}</Text>
-                <Text style={styles.itemPrice}>{rupee(line.unitPrice * line.quantity)}</Text>
-                <View style={styles.qtyRow}>
+
+        {isBookingPayment && bookingPayment ? (
+          <View style={styles.bookingPayCard}>
+            <View style={styles.bookingPayHead}>
+              <View style={styles.bookingPayIcon}>
+                <Ionicons
+                  name={bookingExpired ? "time-outline" : bookingAlreadyConfirmed ? "checkmark" : "card-outline"}
+                  size={20}
+                  color={bookingExpired ? "#fca5a5" : APP_LIME}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.itemTitle}>{bookingPayment.title}</Text>
+                <Text style={styles.payHint}>
+                  {bookingExpired
+                    ? "30-minute payment window expired"
+                    : bookingAlreadyConfirmed
+                      ? "Booking confirmed"
+                      : bookingCanPay && bookingMinutesLeft != null
+                        ? `Approved · Pay within ${bookingMinutesLeft} min to confirm`
+                        : "Approved booking · Payment needed to confirm"}
+                </Text>
+              </View>
+              <Text style={styles.itemPrice}>{rupee(payableTotal)}</Text>
+            </View>
+            <View style={styles.bookingPayMetaRow}>
+              <Text style={styles.fieldLabel}>Date &amp; time</Text>
+              <Text style={styles.fieldValue}>
+                {isoToDisplayDate(bookingPayment.date)}
+                {bookingPayment.time ? ` · ${bookingPayment.time}` : ""}
+              </Text>
+            </View>
+            <View style={styles.bookingPayMetaRow}>
+              <Text style={styles.fieldLabel}>Service location</Text>
+              <Text style={styles.fieldValue}>
+                {String(bookingPayment.location || "").trim().replace(/,\s*$/, "") || "Location not set"}
+              </Text>
+            </View>
+            {bookingExpired ? (
+              <Text style={styles.error}>
+                Payment time expired. The 30-minute window to pay for this booking has ended. Please request a new booking.
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {!isBookingPayment
+          ? lines.map((line) => {
+              const uploaded = String(line.imageUrl || "").trim();
+              const catalog = catalogItemById(line.listingId);
+              const categoryId = portalCategoryForListing(line.category, line.title);
+              const fallback = RENTAL_CATALOG_SUBS[categoryId]?.[0]?.image ?? RENTAL_CATALOG_SUBS.machinery[0].image;
+              const photo = uploaded ? { uri: uploaded } : catalog?.image ?? fallback;
+              return (
+                <View key={lineKey(line)} style={styles.itemCard}>
+                  <View style={styles.itemCopy}>
+                    <Text style={styles.itemTitle}>{line.title}</Text>
+                    <Text style={styles.itemPrice}>{rupee(line.unitPrice * line.quantity)}</Text>
+                    <View style={styles.qtyRow}>
+                      <Pressable
+                        style={styles.qtyBtn}
+                        onPress={() => {
+                          void updateRentalCartQuantity(line.listingId, line.option, line.quantity - 1).then(setLines);
+                        }}
+                        accessibilityLabel={`Decrease ${line.title}`}
+                      >
+                        <Text style={styles.qtyBtnText}>−</Text>
+                      </Pressable>
+                      <Text style={styles.qtyValue}>{line.quantity}</Text>
+                      <Pressable
+                        style={styles.qtyBtn}
+                        onPress={() => {
+                          void updateRentalCartQuantity(line.listingId, line.option, line.quantity + 1).then(setLines);
+                        }}
+                        accessibilityLabel={`Increase ${line.title}`}
+                      >
+                        <Text style={styles.qtyBtnText}>+</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                  <Image source={photo} style={styles.photo} resizeMode="cover" />
                   <Pressable
-                    style={styles.qtyBtn}
+                    style={styles.roundBtn}
                     onPress={() => {
-                      void updateRentalCartQuantity(line.listingId, line.option, line.quantity - 1).then(setLines);
+                      void removeRentalCartLine(line.listingId, line.option).then(setLines);
                     }}
-                    accessibilityLabel={`Decrease ${line.title}`}
+                    accessibilityLabel={`Remove ${line.title}`}
                   >
-                    <Text style={styles.qtyBtnText}>−</Text>
-                  </Pressable>
-                  <Text style={styles.qtyValue}>{line.quantity}</Text>
-                  <Pressable
-                    style={styles.qtyBtn}
-                    onPress={() => {
-                      void updateRentalCartQuantity(line.listingId, line.option, line.quantity + 1).then(setLines);
-                    }}
-                    accessibilityLabel={`Increase ${line.title}`}
-                  >
-                    <Text style={styles.qtyBtnText}>+</Text>
+                    <Ionicons name="trash-outline" size={16} color={APP_TEXT} />
                   </Pressable>
                 </View>
-              </View>
-              <Image source={photo} style={styles.photo} resizeMode="cover" />
-              <Pressable
-                style={styles.roundBtn}
-                onPress={() => {
-                  void removeRentalCartLine(line.listingId, line.option).then(setLines);
-                }}
-                accessibilityLabel={`Remove ${line.title}`}
-              >
-                <Ionicons name="trash-outline" size={16} color={APP_TEXT} />
-              </Pressable>
-            </View>
-          );
-        })}
+              );
+            })
+          : null}
 
-        {lines.length > 0 ? (
+        {!isBookingPayment && lines.length > 0 ? (
           <>
             <View style={styles.split}>
               <View style={styles.splitCell}>
@@ -310,15 +523,26 @@ export function RentalCartScreen() {
                 <Text style={[styles.fieldValue, place ? null : styles.fieldPlaceholder]}>{place || "Select"}</Text>
               </View>
             </Pressable>
+          </>
+        ) : null}
 
+        {showCheckoutControls ? (
+          <>
             <Text style={styles.billTitle}>Bill summary</Text>
             <View style={styles.receipt}>
-              {lines.map((line) => (
-                <View key={`bill-${lineKey(line)}`} style={styles.billRow}>
-                  <Text style={styles.billName}>{line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title}</Text>
-                  <Text style={styles.billAmount}>{rupee(line.unitPrice * line.quantity)}</Text>
+              {isBookingPayment && bookingPayment ? (
+                <View style={styles.billRow}>
+                  <Text style={styles.billName}>{bookingPayment.title}</Text>
+                  <Text style={styles.billAmount}>{rupee(payableTotal)}</Text>
                 </View>
-              ))}
+              ) : (
+                lines.map((line) => (
+                  <View key={`bill-${lineKey(line)}`} style={styles.billRow}>
+                    <Text style={styles.billName}>{line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title}</Text>
+                    <Text style={styles.billAmount}>{rupee(line.unitPrice * line.quantity)}</Text>
+                  </View>
+                ))
+              )}
               <View style={styles.billRow}>
                 <Text style={styles.billName}>Tax</Text>
                 <Text style={styles.billAmount}>{rupee(0)}</Text>
@@ -326,7 +550,7 @@ export function RentalCartScreen() {
               <View style={styles.receiptRule} />
               <View style={styles.billRow}>
                 <Text style={styles.totalLabel}>Total Amount</Text>
-                <Text style={styles.totalValue}>{rupee(subtotal)}</Text>
+                <Text style={styles.totalValue}>{rupee(payableTotal)}</Text>
               </View>
               <View style={styles.zigzag}>
                 {Array.from({ length: 18 }).map((_, index) => (
@@ -383,21 +607,29 @@ export function RentalCartScreen() {
 
             <Text style={styles.disclaimer}>
               <Text style={styles.disclaimerStar}>*Disclaimer{"\n"}</Text>
-              Once you click "Pay &amp; create booking", you cannot change date, time &amp; location.
+              {isBookingPayment
+                ? "Your booking date, time and location are already set and cannot be changed during payment."
+                : "Once you click \"Pay & create booking\", you cannot change date, time & location."}
             </Text>
             {error ? <Text style={styles.error}>{error}</Text> : null}
           </>
         ) : null}
       </ScrollView>
 
-      {lines.length > 0 ? (
+      {showCheckoutControls ? (
         <View style={styles.footer}>
           <View style={styles.subRow}>
-            <Text style={styles.subLabel}>Sub Total</Text>
-            <Text style={styles.subValue}>{rupee(subtotal)}</Text>
+            <Text style={styles.subLabel}>{isBookingPayment ? "Amount due" : "Sub Total"}</Text>
+            <Text style={styles.subValue}>{rupee(payableTotal)}</Text>
           </View>
           <Pressable style={styles.createBtn} onPress={() => void createBooking()} disabled={busy}>
-            {busy ? <ActivityIndicator color="#1a1a1a" /> : <Text style={styles.createText}>Pay & create booking</Text>}
+            {busy ? (
+              <ActivityIndicator color="#1a1a1a" />
+            ) : (
+              <Text style={styles.createText}>
+                {isBookingPayment ? "Pay and confirm booking" : "Pay & create booking"}
+              </Text>
+            )}
           </Pressable>
         </View>
       ) : null}
@@ -719,5 +951,41 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  payuVerifyText: { color: APP_LIME, fontSize: 14, fontWeight: "800" }
+  payuVerifyText: { color: APP_LIME, fontSize: 14, fontWeight: "800" },
+  confirmBanner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    backgroundColor: "rgba(201, 255, 53, 0.1)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.35)",
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14
+  },
+  viewBookingsLink: { marginTop: 6 },
+  viewBookingsLinkText: { color: APP_LIME, fontSize: 13, fontWeight: "800" },
+  bookingPayCard: {
+    backgroundColor: "#1B1F1B",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.28)",
+    padding: 14,
+    marginBottom: 14,
+    gap: 10
+  },
+  bookingPayHead: { flexDirection: "row", alignItems: "center", gap: 10 },
+  bookingPayIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(201, 255, 53, 0.14)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  bookingPayMetaRow: {
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255,255,255,0.08)",
+    paddingTop: 8
+  }
 });

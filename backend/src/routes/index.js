@@ -84,6 +84,11 @@ const {
   findBookingByPayuTxn,
   bookingSelectColumns
 } = require("../rentalBookingEngine");
+const {
+  parseCoord: parseRentalCoord,
+  parseMaxRadiusKm,
+  handleGetRentalListings
+} = require("../rentalLocationFilter");
 
 const router = express.Router();
 router.use(require("./plantHealth"));
@@ -12274,15 +12279,11 @@ async function ensureProviderListingsTable() {
 }
 
 function listingCoord(value, max) {
-  const n = Number(value);
-  if (!Number.isFinite(n) || Math.abs(n) > max) return null;
-  return n;
+  return parseRentalCoord(value, max);
 }
 
 function listingRadiusKm(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return 10;
-  return Math.min(100, n);
+  return parseMaxRadiusKm(value);
 }
 
 function listingMoney(value) {
@@ -12381,72 +12382,9 @@ router.post("/v1/provider/listings", authRequired, async (req, res) => {
   }
 });
 
-router.get("/v1/rentals/listings", authOptional, async (req, res) => {
-  try {
-    const viewerId = Number(req.user?.userId);
-    const userId = Number.isFinite(viewerId) && viewerId > 0 ? viewerId : 0;
-    const nearLat = listingCoord(req.query?.lat, 90);
-    const nearLng = listingCoord(req.query?.lng, 180);
-    await ensureProviderListingsTable();
-    const result = await query(
-      `
-      SELECT
-        l.id,
-        l.title,
-        l.category,
-        l.channel,
-        l.status,
-        l.image_url AS "imageUrl",
-        l.daily_rate AS "dailyRate",
-        l.rate_unit AS "rateUnit",
-        l.created_at AS "createdAt",
-        COALESCE(NULLIF(l.location_label, ''), NULLIF(u.location_label, '')) AS "locationLabel",
-        COALESCE(l.radius_km, 10) AS "radiusKm",
-        CASE
-          WHEN $2::float8 IS NULL OR COALESCE(l.location_lat, u.location_lat) IS NULL THEN NULL
-          ELSE ROUND((
-            6371 * acos(
-              LEAST(1.0, GREATEST(-1.0,
-                cos(radians($2::float8)) * cos(radians(COALESCE(l.location_lat, u.location_lat)))
-                * cos(radians(COALESCE(l.location_lng, u.location_lng)) - radians($3::float8))
-                + sin(radians($2::float8)) * sin(radians(COALESCE(l.location_lat, u.location_lat)))
-              ))
-            )
-          )::numeric, 1)
-        END AS "distanceKm",
-        l.user_id AS "providerUserId",
-        COALESCE(u.full_name, 'Provider') AS "providerName"
-      FROM provider_listings l
-      LEFT JOIN learn_users u ON u.id = l.user_id
-      WHERE lower(COALESCE(l.status, '')) NOT IN ('unpublished', 'rejected')
-        AND (lower(COALESCE(l.status, '')) = 'approved' OR l.user_id = $1)
-        AND (
-          $2::float8 IS NULL
-          OR $3::float8 IS NULL
-          OR (
-            COALESCE(l.location_lat, u.location_lat) IS NOT NULL
-            AND COALESCE(l.location_lng, u.location_lng) IS NOT NULL
-            AND (
-              6371 * acos(
-                LEAST(1.0, GREATEST(-1.0,
-                  cos(radians($2::float8)) * cos(radians(COALESCE(l.location_lat, u.location_lat)))
-                  * cos(radians(COALESCE(l.location_lng, u.location_lng)) - radians($3::float8))
-                  + sin(radians($2::float8)) * sin(radians(COALESCE(l.location_lat, u.location_lat)))
-                ))
-              )
-            ) <= COALESCE(l.radius_km, 10)
-          )
-        )
-      ORDER BY l.created_at DESC
-      LIMIT 100
-      `,
-      [userId, nearLat, nearLng]
-    );
-    res.json({ listings: result.rows });
-  } catch (error) {
-    res.status(500).json({ message: "Failed to load rentals", error: error?.message || String(error) });
-  }
-});
+router.get("/v1/rentals/listings", authOptional, (req, res) =>
+  handleGetRentalListings(req, res, { query, ensureProviderListingsTable })
+);
 
 router.patch("/v1/provider/listings/:id", authRequired, async (req, res) => {
   try {

@@ -7,6 +7,7 @@ import { ensureLocalFileUri } from "../utils/mediaLocalUri";
 import { prepareImageForUpload, prepareProfileImageForUpload } from "../utils/mediaUpload";
 import { prepareVideoForUpload } from "../utils/prepareVideoForUpload";
 import { resolveWebAppOrigin } from "../utils/webAppOrigin";
+import { syncServerClock } from "./serverClock";
 import {
   isUsableLatLng,
   loadOpenMeteoWeather,
@@ -88,6 +89,7 @@ async function fetchWithRetry(url: string, init: RequestInit = {}, timeoutMs = A
     try {
       const response = await fetch(url, { ...init, signal: controller.signal });
       clearTimeout(timer);
+      syncServerClock(response.headers?.get?.("date"));
       if (attempt < API_FETCH_RETRIES && [502, 503, 504].includes(response.status)) {
         await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
         continue;
@@ -998,15 +1000,20 @@ export async function verifyProviderKycOtp(token: string, aadhaar: string, code:
 
 export async function fetchRentalListings(
   token?: string | null,
-  near?: { lat?: number | null; lng?: number | null }
+  near?: { lat?: number | null; lng?: number | null; radiusKm?: number | null; requireLocation?: boolean }
 ) {
   const params = new URLSearchParams();
-  if (Number.isFinite(Number(near?.lat)) && Number.isFinite(Number(near?.lng))) {
-    params.set("lat", String(near?.lat));
-    params.set("lng", String(near?.lng));
+  if (near?.lat != null && near?.lng != null && Number.isFinite(Number(near.lat)) && Number.isFinite(Number(near.lng))) {
+    params.set("lat", String(near.lat));
+    params.set("lng", String(near.lng));
+    params.set("radiusKm", String(near.radiusKm ?? 10));
+  } else if (near?.requireLocation) {
+    params.set("requireLocation", "1");
   }
   const query = params.toString();
   return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/listings${query ? `?${query}` : ""}`, token ?? null)) as {
+    radiusKm?: number;
+    locationRequired?: boolean;
     listings: Array<{
       id: number;
       title: string;
@@ -1063,19 +1070,78 @@ export async function fetchProviderBookings(token: string) {
   };
 }
 
+export type CustomerRentalBooking = {
+  id: number;
+  listingId?: string | null;
+  title: string;
+  category: string;
+  location: string;
+  date: string;
+  time?: string | null;
+  note: string;
+  status: string;
+  amount?: number | string | null;
+  holdExpiresAt?: string | null;
+  paymentDueAt?: string | null;
+  payuTxnId?: string | null;
+  confirmedAt?: string | null;
+  createdAt?: string | null;
+};
+
+export type RentalSlot = {
+  time: string;
+  available: boolean;
+};
+
 export async function fetchMyRentalBookings(token: string) {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/bookings`, token)) as {
-    bookings: Array<{
-      id: number;
-      listingId?: string | null;
-      title: string;
-      category: string;
-      location: string;
-      date: string;
-      note: string;
-      status: string;
-      createdAt?: string | null;
-    }>;
+    bookings: CustomerRentalBooking[];
+  };
+}
+
+export async function fetchRentalSlots(token: string, listingId: string | number, date: string) {
+  const params = new URLSearchParams({ date });
+  return (await fetchWithAuth(
+    `${API_BASE_URL}/v1/rentals/listings/${encodeURIComponent(String(listingId))}/slots?${params.toString()}`,
+    token
+  )) as { date: string; slots: RentalSlot[] };
+}
+
+export async function bookPublicRental(
+  token: string,
+  payload: {
+    listingId: string;
+    date: string;
+    time?: string;
+    location?: string;
+    note?: string;
+    title?: string;
+    category?: string;
+  }
+) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/bookings`, token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  })) as { booking: CustomerRentalBooking };
+}
+
+export async function startBookingPayment(
+  token: string,
+  bookingId: number,
+  payload: { method: string; returnUrl: string; email?: string; firstname?: string; phone?: string }
+) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/bookings/${bookingId}/pay`, token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  })) as {
+    txnid: string;
+    mode: "test" | "live";
+    startUrl: string;
+    bookingId: number;
+    amount: string;
+    paymentDueAt?: string | null;
   };
 }
 

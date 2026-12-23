@@ -2,17 +2,21 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Image, type ImageSourcePropType, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, Image, type ImageSourcePropType, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../auth/AuthContext";
 import type { RootStackParamList } from "../../navigation/rootStackTypes";
-import { fetchRentalListings } from "../../services/api";
-import { navigateToRentalCart, navigateToRentalCategory } from "../../navigation/navigationRef";
+import { bookPublicRental, fetchRentalListings, fetchRentalSlots, type RentalSlot } from "../../services/api";
+import { navigateToRentalCart, navigateToRentalCategory, navigationRef } from "../../navigation/navigationRef";
 import { useAndroidNestedStackBack } from "../../navigation/useAndroidScreenBack";
 import { APP_BLACK, APP_LIME, APP_SURFACE, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../theme/appColors";
+import { BookingDateField } from "./BookingDateField";
 import { portalCategoryForListing, RENTAL_CATEGORIES, rentalCategoryById } from "./rentalCategories";
 import { RENTAL_CATALOG_SUBS, rentalSubCategoryForListing, type RentalCatalogItem, type RentalCatalogSub } from "./rentalCatalog";
+import { displayDateToIso, isSlotPast, isoToDisplayDate, todayIso } from "./rentalBookingTime";
 import { addRentalCartLine, setRentalCartLine } from "./rentalCart";
+import { filterRentalsWithinRadius, MAX_RENTAL_RADIUS_KM } from "./rentalLocationFilter";
+import { readRentalPlace } from "./rentalPlace";
 import { providerCoverFor } from "../provider/dashboard/providerAssets";
 
 const BACK_ICON = require("../../../assets/market/back-icon.png");
@@ -101,11 +105,11 @@ function liveListingToCatalog(row: {
   };
 }
 
-function parseCoord(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value) && value !== 0) return value;
+function parseCoord(value: unknown, maxAbs: number): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= maxAbs) return value;
   if (typeof value === "string" && value.trim()) {
     const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed !== 0) return parsed;
+    if (Number.isFinite(parsed) && Math.abs(parsed) <= maxAbs) return parsed;
   }
   return undefined;
 }
@@ -115,9 +119,17 @@ export function RentalCategoryScreen() {
   const { token, user } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, "RentalCategory">>();
-  const location = route.params?.location || "Telangana";
-  const nearLat = parseCoord(route.params?.lat);
-  const nearLng = parseCoord(route.params?.lng);
+  const routeLocation = route.params?.location || "Add location";
+  const routeLat = parseCoord(route.params?.lat, 90);
+  const routeLng = parseCoord(route.params?.lng, 180);
+  const [resolvedPlace, setResolvedPlace] = useState<{ label: string; lat?: number; lng?: number }>({
+    label: routeLocation,
+    lat: routeLat,
+    lng: routeLng
+  });
+  const location = resolvedPlace.label || routeLocation;
+  const nearLat = resolvedPlace.lat;
+  const nearLng = resolvedPlace.lng;
   const category = rentalCategoryById(route.params?.categoryId || "");
   const routeSub = String(route.params?.sub || "").trim();
   const focusListingId = String(route.params?.focusListingId || "").trim();
@@ -133,27 +145,168 @@ export function RentalCategoryScreen() {
   const [liveItems, setLiveItems] = useState<RentalCatalogItem[]>([]);
   const [loadingLive, setLoadingLive] = useState(true);
   const focusedListingRef = React.useRef<string>("");
+  const [bookRow, setBookRow] = useState<RentalCatalogItem | null>(null);
+  const [bookDate, setBookDate] = useState(todayIso);
+  const [bookTime, setBookTime] = useState("");
+  const [slots, setSlots] = useState<RentalSlot[]>([]);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [bookBusy, setBookBusy] = useState(false);
+  const [bookError, setBookError] = useState("");
+  const [bookNotice, setBookNotice] = useState("");
+  const [bookClock, setBookClock] = useState(Date.now);
+
+  useEffect(() => {
+    if (!bookRow) return;
+    const timer = setInterval(() => setBookClock(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, [bookRow]);
+
+  useEffect(() => {
+    if (!token || !bookRow || bookDate.length < 4) {
+      setSlots([]);
+      return;
+    }
+    let active = true;
+    setSlotsLoading(true);
+    void fetchRentalSlots(token, bookRow.id, bookDate)
+      .then((data) => {
+        if (!active) return;
+        const nextSlots = data.slots || [];
+        setSlots(nextSlots);
+        setBookTime((prev) => (nextSlots.some((s) => s.time === prev && s.available && !isSlotPast(bookDate, s.time)) ? prev : ""));
+      })
+      .catch(() => {
+        if (active) setSlots([]);
+      })
+      .finally(() => {
+        if (active) setSlotsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [bookDate, bookRow, token]);
+
+  const openBookNowModal = (row: RentalCatalogItem) => {
+    if (!token) {
+      setBookError("Sign in again to book this listing.");
+      Alert.alert("Sign in required", "Sign in again to request a booking.");
+      return;
+    }
+    if (ownListing(row)) {
+      Alert.alert("Own listing", "You cannot book your own listing.");
+      return;
+    }
+    if (!Number.isFinite(row.price) || row.price < 1) {
+      Alert.alert("Rate required", "This listing needs a daily rate before it can be booked.");
+      return;
+    }
+    setSelected(null);
+    setBookError("");
+    setBookDate(todayIso());
+    setBookTime("");
+    setBookRow(row);
+  };
+
+  const submitBookNow = async () => {
+    if (!token || !bookRow || bookBusy) return;
+    if (bookDate.length < 4 || bookDate < todayIso()) {
+      setBookError("Choose today or a future date.");
+      return;
+    }
+    if (!bookTime) {
+      setBookError("Choose an available time slot.");
+      return;
+    }
+    if (isSlotPast(bookDate, bookTime, bookClock)) {
+      setBookTime("");
+      setBookError("That time slot has already passed. Choose a later time.");
+      return;
+    }
+    setBookBusy(true);
+    setBookError("");
+    try {
+      const requested = await bookPublicRental(token, {
+        listingId: bookRow.id,
+        date: bookDate,
+        time: bookTime,
+        location: location === "Add location" || location === "All locations" ? "" : location
+      });
+      const bookedTitle = requested.booking?.title || bookRow.title;
+      const summary = `${bookedTitle} requested for ${isoToDisplayDate(bookDate)} at ${bookTime}. Pay within 30 minutes after the provider approves.`;
+      setBookRow(null);
+      setBookNotice(summary);
+      if (Platform.OS !== "web") {
+        Alert.alert(
+          "Booking requested",
+          summary,
+          [
+            { text: "Done", style: "cancel" },
+            {
+              text: "My Bookings",
+              onPress: () => {
+                if (navigationRef.isReady()) {
+                  navigationRef.navigate("Main", {
+                    screen: "Search",
+                    params: { focusBookings: true, focusTitle: bookedTitle, navNonce: Date.now() }
+                  });
+                }
+              }
+            }
+          ]
+        );
+      }
+    } catch (err) {
+      setBookError(err instanceof Error ? err.message : "Could not submit booking request.");
+    } finally {
+      setBookBusy(false);
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
       setLoadingLive(true);
-      void fetchRentalListings(token, { lat: nearLat, lng: nearLng })
-        .then((data) => {
+      void (async () => {
+        let activeLat = routeLat;
+        let activeLng = routeLng;
+        let activeLabel = routeLocation;
+        if (activeLat == null || activeLng == null) {
+          const saved = await readRentalPlace().catch(() => null);
+          if (saved && saved.lat != null && saved.lng != null) {
+            activeLat = saved.lat;
+            activeLng = saved.lng;
+            activeLabel = saved.label || activeLabel;
+          }
+        }
+        if (!active) return;
+        setResolvedPlace({ label: activeLabel, lat: activeLat, lng: activeLng });
+        if (activeLat == null || activeLng == null) {
+          setLiveItems([]);
+          setLoadingLive(false);
+          return;
+        }
+        try {
+          const data = await fetchRentalListings(token, {
+            lat: activeLat,
+            lng: activeLng,
+            radiusKm: MAX_RENTAL_RADIUS_KM,
+            requireLocation: true
+          });
           if (!active) return;
-          const approved = (data.listings || []).filter((row) => String(row.status || "").toLowerCase() === "approved");
-          setLiveItems(approved.map(liveListingToCatalog));
-        })
-        .catch(() => {
+          const approved = (data.listings || []).filter(
+            (row) => String(row.status || "").toLowerCase() === "approved"
+          );
+          setLiveItems(filterRentalsWithinRadius(approved, MAX_RENTAL_RADIUS_KM).map(liveListingToCatalog));
+        } catch {
           if (active) setLiveItems([]);
-        })
-        .finally(() => {
+        } finally {
           if (active) setLoadingLive(false);
-        });
+        }
+      })();
       return () => {
         active = false;
       };
-    }, [nearLat, nearLng, token])
+    }, [routeLat, routeLng, routeLocation, token])
   );
 
   useEffect(() => {
@@ -240,6 +393,32 @@ export function RentalCategoryScreen() {
           {category ? category.title : "All rentals"}
         </Text>
       </View>
+
+      {bookNotice ? (
+        <View style={styles.bookNoticeBanner}>
+          <Ionicons name="checkmark-circle" size={18} color={APP_LIME} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.bookNoticeText}>{bookNotice}</Text>
+            <Pressable
+              style={{ marginTop: 4 }}
+              onPress={() => {
+                setBookNotice("");
+                if (navigationRef.isReady()) {
+                  navigationRef.navigate("Main", {
+                    screen: "Search",
+                    params: { focusBookings: true, navNonce: Date.now() }
+                  });
+                }
+              }}
+            >
+              <Text style={styles.bookNoticeLink}>Track in My Bookings →</Text>
+            </Pressable>
+          </View>
+          <Pressable onPress={() => setBookNotice("")} hitSlop={8}>
+            <Ionicons name="close" size={16} color={APP_TEXT_MUTED} />
+          </Pressable>
+        </View>
+      ) : null}
 
       {!category ? (
         <ScrollView contentContainerStyle={styles.allList}>
@@ -329,9 +508,15 @@ export function RentalCategoryScreen() {
             {!loadingLive && items.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons name="construct-outline" size={26} color={APP_LIME} />
-                <Text style={styles.emptyTitle}>No equipment listed here yet</Text>
+                <Text style={styles.emptyTitle}>
+                  {nearLat == null || nearLng == null
+                    ? "Location required"
+                    : "No equipment near you"}
+                </Text>
                 <Text style={styles.emptyLive}>
-                  Approved provider listings in this category will appear here automatically.
+                  {nearLat == null || nearLng == null
+                    ? "Allow location access or choose your farm location in Rentals to view nearby equipment."
+                    : `Approved rentals near ${location} will appear here automatically.`}
                 </Text>
               </View>
             ) : null}
@@ -380,7 +565,108 @@ export function RentalCategoryScreen() {
         onOption={setOption}
         onChangeQty={setQuantity}
         onBook={bookSelected}
+        onRequestSlot={() => {
+          if (selected) openBookNowModal(selected);
+        }}
       />
+
+      <Modal visible={Boolean(bookRow)} transparent animationType="slide" onRequestClose={() => setBookRow(null)}>
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={styles.sheetDismiss} onPress={() => setBookRow(null)} />
+          {bookRow ? (
+            <View style={styles.bookModal}>
+              <View style={styles.bookModalHead}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sheetTitle}>Book Now</Text>
+                  <Text style={styles.sheetSub} numberOfLines={1}>
+                    {bookRow.title} · {bookRow.price > 0 ? rupee(bookRow.price) : "Rate on request"}
+                  </Text>
+                </View>
+                <Pressable style={styles.bookCloseBtn} onPress={() => setBookRow(null)} accessibilityLabel="Close">
+                  <Ionicons name="close" size={20} color={APP_TEXT} />
+                </Pressable>
+              </View>
+
+              <BookingDateField
+                label="Date"
+                value={isoToDisplayDate(bookDate)}
+                onChange={(val) => {
+                  const iso = displayDateToIso(val);
+                  if (!iso) return;
+                  setBookDate(iso);
+                  setBookTime("");
+                  setBookError("");
+                }}
+              />
+
+              <Text style={styles.slotLabel}>Available times</Text>
+              {slotsLoading ? (
+                <View style={styles.slotLoadingRow}>
+                  <ActivityIndicator size="small" color={APP_LIME} />
+                  <Text style={styles.slotHint}>Loading slots…</Text>
+                </View>
+              ) : slots.length === 0 ? (
+                <Text style={styles.slotHint}>No slots available for this date.</Text>
+              ) : (
+                <ScrollView style={styles.slotScroll} contentContainerStyle={styles.slotGrid} showsVerticalScrollIndicator={false}>
+                  {slots.map((slot) => {
+                    const past = isSlotPast(bookDate, slot.time, bookClock);
+                    const disabled = !slot.available || past;
+                    const chosen = bookTime === slot.time && !disabled;
+                    return (
+                      <Pressable
+                        key={slot.time}
+                        disabled={disabled}
+                        onPress={() => {
+                          setBookTime(slot.time);
+                          setBookError("");
+                        }}
+                        style={[
+                          styles.slotChip,
+                          chosen ? styles.slotChipOn : null,
+                          disabled ? styles.slotChipOff : null
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.slotChipText,
+                            chosen ? styles.slotChipTextOn : null,
+                            disabled ? styles.slotChipTextOff : null
+                          ]}
+                        >
+                          {slot.time}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+
+              <Text style={styles.slotNote}>
+                Submitting holds this slot and notifies the provider. Payment is only after they approve (30 minutes).
+              </Text>
+              {bookError ? <Text style={styles.bookErrorText}>{bookError}</Text> : null}
+
+              <View style={styles.bookActionsRow}>
+                <Pressable style={styles.bookCancelBtn} onPress={() => setBookRow(null)}>
+                  <Text style={styles.bookCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.bookSubmitBtn, (!bookTime || bookBusy) ? styles.bookSubmitOff : null]}
+                  disabled={!bookTime || bookBusy}
+                  onPress={() => void submitBookNow()}
+                >
+                  {bookBusy ? (
+                    <ActivityIndicator size="small" color={APP_TEXT_ON_LIME} />
+                  ) : (
+                    <Text style={styles.bookSubmitText}>Submit booking request</Text>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -482,7 +768,8 @@ function RentalSheet({
   onClose,
   onOption,
   onChangeQty,
-  onBook
+  onBook,
+  onRequestSlot
 }: {
   item: RentalCatalogItem | null;
   isOwn?: boolean;
@@ -494,6 +781,7 @@ function RentalSheet({
   onOption: (value: string) => void;
   onChangeQty: (value: number) => void;
   onBook: () => void;
+  onRequestSlot: () => void;
 }) {
   const count = Math.max(quantity, 0);
   return (
@@ -508,7 +796,7 @@ function RentalSheet({
                 <Ionicons name="chevron-back" size={22} color={APP_TEXT} />
               </Pressable>
               {!isOwn ? (
-                <Pressable style={styles.sheetIconBtn} onPress={onBook} accessibilityLabel="Book">
+                <Pressable style={styles.sheetIconBtn} onPress={onRequestSlot} accessibilityLabel="Book Now">
                   <Ionicons name="calendar-outline" size={18} color={APP_TEXT} />
                 </Pressable>
               ) : null}
@@ -572,12 +860,18 @@ function RentalSheet({
                   </Text>
                 </View>
               ) : (
-                <Pressable style={styles.bookBtn} onPress={onBook}>
-                  <Text style={styles.bookText}>View Cart</Text>
-                  <Text style={styles.bookCount}>
-                    {Math.max(count, 1)} {Math.max(count, 1) === 1 ? item.unitLabel.toLowerCase() : `${item.unitLabel.toLowerCase()}s`}
-                  </Text>
-                </Pressable>
+                <View style={styles.sheetActionPair}>
+                  <Pressable style={styles.cartOutlineBtn} onPress={onBook}>
+                    <Text style={styles.cartOutlineText}>View Cart</Text>
+                    <Text style={styles.cartOutlineCount}>
+                      {Math.max(count, 1)} {Math.max(count, 1) === 1 ? item.unitLabel.toLowerCase() : `${item.unitLabel.toLowerCase()}s`}
+                    </Text>
+                  </Pressable>
+                  <Pressable style={styles.bookNowPrimaryBtn} onPress={onRequestSlot}>
+                    <Text style={styles.bookText}>Book Now</Text>
+                    <Text style={styles.bookCount}>Pay after approval (30m)</Text>
+                  </Pressable>
+                </View>
               )}
             </View>
           </View>
@@ -783,5 +1077,100 @@ const styles = StyleSheet.create({
   offerValue: { color: APP_LIME, fontSize: 13, fontWeight: "800" },
   bookBtn: { marginTop: 14, backgroundColor: APP_LIME, borderRadius: 24, alignItems: "center", paddingVertical: 10 },
   bookText: { color: APP_TEXT_ON_LIME, fontSize: 16, fontWeight: "800" },
-  bookCount: { color: APP_TEXT_ON_LIME, fontSize: 12, fontWeight: "600" }
+  bookCount: { color: APP_TEXT_ON_LIME, fontSize: 11, fontWeight: "600" },
+  sheetActionPair: { flexDirection: "row", gap: 10, marginTop: 14 },
+  cartOutlineBtn: {
+    flex: 1,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.45)",
+    backgroundColor: "#242424",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10
+  },
+  cartOutlineText: { color: APP_LIME, fontSize: 14, fontWeight: "800" },
+  cartOutlineCount: { color: APP_TEXT_MUTED, fontSize: 11, fontWeight: "600" },
+  bookNowPrimaryBtn: {
+    flex: 1.35,
+    backgroundColor: APP_LIME,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10
+  },
+  bookModal: {
+    backgroundColor: "#1a1a1a",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 18,
+    paddingBottom: 26,
+    maxHeight: "90%"
+  },
+  bookModalHead: { flexDirection: "row", alignItems: "flex-start", gap: 10, marginBottom: 14 },
+  bookCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "#2b2f2b",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  slotLabel: { color: APP_TEXT, fontSize: 15, fontWeight: "800", marginBottom: 8 },
+  slotLoadingRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10 },
+  slotHint: { color: APP_TEXT_MUTED, fontSize: 13, marginBottom: 10 },
+  slotScroll: { maxHeight: 170, marginBottom: 8 },
+  slotGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  slotChip: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#242824",
+    paddingHorizontal: 12,
+    paddingVertical: 9
+  },
+  slotChipOn: { backgroundColor: APP_LIME, borderColor: APP_LIME },
+  slotChipOff: { opacity: 0.35 },
+  slotChipText: { color: APP_TEXT, fontSize: 12, fontWeight: "700" },
+  slotChipTextOn: { color: APP_TEXT_ON_LIME, fontWeight: "800" },
+  slotChipTextOff: { color: APP_TEXT_MUTED },
+  slotNote: { color: APP_TEXT_MUTED, fontSize: 12, lineHeight: 17, marginTop: 6 },
+  bookErrorText: { color: "#fca5a5", fontSize: 13, fontWeight: "700", marginTop: 8 },
+  bookActionsRow: { flexDirection: "row", gap: 10, marginTop: 14 },
+  bookCancelBtn: {
+    flex: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "#242824",
+    minHeight: 46,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  bookCancelText: { color: APP_TEXT, fontSize: 14, fontWeight: "700" },
+  bookSubmitBtn: {
+    flex: 1.7,
+    borderRadius: 999,
+    backgroundColor: APP_LIME,
+    minHeight: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12
+  },
+  bookSubmitOff: { opacity: 0.45 },
+  bookSubmitText: { color: APP_TEXT_ON_LIME, fontSize: 14, fontWeight: "800" },
+  bookNoticeBanner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: "rgba(201, 255, 53, 0.1)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.35)"
+  },
+  bookNoticeText: { color: APP_TEXT, fontSize: 12, lineHeight: 17, fontWeight: "600" },
+  bookNoticeLink: { color: APP_LIME, fontSize: 12, fontWeight: "800" }
 });

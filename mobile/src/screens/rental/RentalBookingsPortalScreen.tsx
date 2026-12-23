@@ -1,8 +1,8 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { useFocusEffect, useRoute, type RouteProp } from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useRoute, type RouteProp } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { LocationMapPicker } from "../../components/LocationMapPicker";
 import { useNotificationPanel } from "../../context/NotificationPanelContext";
 import { useLanguage } from "../../localization/LanguageContext";
@@ -10,16 +10,19 @@ import type { MainTabParamList } from "../../navigation/rootStackTypes";
 import { navigateToRentalCart, navigateToRentalCategory } from "../../navigation/navigationRef";
 import { useAndroidTabBackToHome } from "../../navigation/useAndroidScreenBack";
 import { useAuth } from "../../auth/AuthContext";
-import { fetchMyRentalBookings, fetchRentalListings } from "../../services/api";
+import { fetchMyRentalBookings, fetchRentalListings, type CustomerRentalBooking } from "../../services/api";
+import { getServerNow } from "../../services/serverClock";
 
 type LiveRentalRow = Awaited<ReturnType<typeof fetchRentalListings>>["listings"][number];
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../theme/appColors";
 import { useTopChromeInset } from "../../theme/topChromeInset";
 import { uploadCustomerBookings } from "./customerRentalBookings";
+import { minutesLeft } from "./rentalBookingTime";
 import { RENTAL_CATALOG_SUBS } from "./rentalCatalog";
 import { portalCategoryForListing } from "./rentalCategories";
+import { filterRentalsWithinRadius, MAX_RENTAL_RADIUS_KM } from "./rentalLocationFilter";
 import { getRentalCart, type RentalCartLine } from "./rentalCart";
-import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
+import { openRentalLocationSettings, useRentalAutoLocation } from "./useRentalAutoLocation";
 
 const HERO_TRACTOR = require("../../../assets/rentals/hero-tractor.png");
 const RED_TRACTOR = require("../../../assets/rentals/red-tractor.png");
@@ -138,7 +141,9 @@ function bookingStatusColors(status: string) {
 
 function formatBookingStatusLabel(status: string) {
   const s = String(status || "pending").trim().toLowerCase();
-  if (s === "payment_pending") return "AWAITING PAYMENT";
+  if (s === "held") return "AWAITING PROVIDER";
+  if (s === "payment_pending") return "PAYMENT DUE";
+  if (s === "rejected") return "DECLINED";
   return String(status || "pending").toUpperCase();
 }
 
@@ -158,19 +163,9 @@ function cleanBookingPlace(raw?: string) {
   return String(raw || "").trim().replace(/,\s*$/, "");
 }
 
-type CustomerBookingItem = {
-  id: number;
-  title: string;
-  date: string;
-  status: string;
-  location: string;
-  category?: string;
-  note?: string;
-  time?: string;
-};
-
 export function RentalBookingsPortalScreen() {
   useAndroidTabBackToHome();
+  const isFocused = useIsFocused();
   const route = useRoute<RouteProp<MainTabParamList, "Search">>();
   const { token } = useAuth();
   const { t } = useLanguage();
@@ -178,18 +173,44 @@ export function RentalBookingsPortalScreen() {
   const topInset = useTopChromeInset();
   const scrollRef = useRef<ScrollView | null>(null);
   const [bookingsSectionY, setBookingsSectionY] = useState(0);
-  const [location, setLocation] = useState("Add location");
-  const [locationLat, setLocationLat] = useState<number | null>(null);
-  const [locationLng, setLocationLng] = useState<number | null>(null);
+  const {
+    lat: locationLat,
+    lng: locationLng,
+    label: location,
+    status: geoStatus,
+    source: geoSource,
+    errorMessage: geoError,
+    preciseMissing,
+    refreshGps,
+    setManualLocation,
+    gpsBridgeElement
+  } = useRentalAutoLocation(isFocused, token);
   const [locationOpen, setLocationOpen] = useState(false);
   const [mapMode, setMapMode] = useState<"current" | "manual" | null>(null);
   const [cart, setCart] = useState<RentalCartLine[]>([]);
   const [query, setQuery] = useState("");
-  const [bookings, setBookings] = useState<CustomerBookingItem[]>([]);
+  const [bookings, setBookings] = useState<CustomerRentalBooking[]>([]);
+  const [clock, setClock] = useState(getServerNow);
   const [showAllBookings, setShowAllBookings] = useState(false);
-  const [selectedBooking, setSelectedBooking] = useState<CustomerBookingItem | null>(null);
+  const [selectedBooking, setSelectedBooking] = useState<CustomerRentalBooking | null>(null);
   const [liveListings, setLiveListings] = useState<LiveRentalRow[]>([]);
+  const [loadingListings, setLoadingListings] = useState(false);
   const handledNonceRef = useRef<number | null>(null);
+
+  const hasPaymentDue = useMemo(
+    () =>
+      bookings.some(
+        (row) => String(row.status || "").toLowerCase() === "payment_pending" && minutesLeft(row.paymentDueAt, clock) !== 0
+      ),
+    [bookings, clock]
+  );
+
+  useEffect(() => {
+    if (!hasPaymentDue) return;
+    setClock(getServerNow());
+    const timer = setInterval(() => setClock(getServerNow()), 15_000);
+    return () => clearInterval(timer);
+  }, [hasPaymentDue]);
 
   useEffect(() => {
     const params = route.params;
@@ -215,33 +236,44 @@ export function RentalBookingsPortalScreen() {
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      void readRentalPlace().then((saved) => {
-        if (!active || !saved) return;
-        setLocation(saved.label);
-        setLocationLat(saved.lat);
-        setLocationLng(saved.lng);
-      });
+      setClock(getServerNow());
       if (token) {
         void uploadCustomerBookings(token).catch(() => undefined);
         void fetchMyRentalBookings(token)
           .then((data) => {
-            if (active) setBookings(data.bookings || []);
+            if (!active) return;
+            setClock(getServerNow());
+            setBookings(data.bookings || []);
           })
           .catch(() => {
             if (active) setBookings([]);
           });
       }
-      void fetchRentalListings(token, { lat: locationLat, lng: locationLng })
-        .then((data) => {
-          if (!active) return;
-          const approved = (data.listings || []).filter(
-            (row) => String(row.status || "").toLowerCase() === "approved"
-          );
-          setLiveListings(approved);
+      if (locationLat == null || locationLng == null) {
+        setLiveListings([]);
+        setLoadingListings(false);
+      } else {
+        setLoadingListings(true);
+        void fetchRentalListings(token, {
+          lat: locationLat,
+          lng: locationLng,
+          radiusKm: MAX_RENTAL_RADIUS_KM,
+          requireLocation: true
         })
-        .catch(() => {
-          if (active) setLiveListings([]);
-        });
+          .then((data) => {
+            if (!active) return;
+            const approved = (data.listings || []).filter(
+              (row) => String(row.status || "").toLowerCase() === "approved"
+            );
+            setLiveListings(filterRentalsWithinRadius(approved, MAX_RENTAL_RADIUS_KM));
+          })
+          .catch(() => {
+            if (active) setLiveListings([]);
+          })
+          .finally(() => {
+            if (active) setLoadingListings(false);
+          });
+      }
       void getRentalCart().then((lines) => {
         if (active) setCart(lines);
       });
@@ -281,7 +313,16 @@ export function RentalBookingsPortalScreen() {
   }, [liveListings, query]);
 
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
-  const locationDisplay = location === "Add location" ? t("rentalsAddLocation") : location;
+  const locationDisplay =
+    geoStatus === "detecting" && locationLat == null
+      ? "Detecting current location..."
+      : location || t("rentalsAddLocation");
+  const locationKickerText =
+    geoSource === "manual"
+      ? `${t("rentalsLocationLabel")} · Map`
+      : geoSource === "gps" || geoStatus === "detecting"
+        ? "Current location"
+        : t("rentalsLocationLabel");
 
   return (
     <View style={styles.screen}>
@@ -328,23 +369,84 @@ export function RentalBookingsPortalScreen() {
           </View>
         </View>
 
-        <Pressable
-          style={styles.locationPill}
-          onPress={() => setLocationOpen(true)}
-          accessibilityRole="button"
-          accessibilityLabel={`Location ${locationDisplay}`}
-        >
-          <View style={styles.locationIconWell}>
-            <Ionicons name="location-sharp" size={16} color={APP_TEXT_ON_LIME} />
-          </View>
-          <View style={styles.locationCopy}>
-            <Text style={styles.locationKicker}>{t("rentalsLocationLabel")}</Text>
-            <Text style={styles.locationValue} numberOfLines={1}>
-              {locationDisplay}
+        <View style={styles.locationPill}>
+          <Pressable
+            style={styles.locationPillMain}
+            onPress={() => setLocationOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`Location ${locationDisplay}`}
+          >
+            <View style={styles.locationIconWell}>
+              {geoStatus === "detecting" ? (
+                <ActivityIndicator size="small" color={APP_TEXT_ON_LIME} />
+              ) : (
+                <Ionicons name="location-sharp" size={16} color={APP_TEXT_ON_LIME} />
+              )}
+            </View>
+            <View style={styles.locationCopy}>
+              <Text style={styles.locationKicker}>{locationKickerText}</Text>
+              <Text style={styles.locationValue} numberOfLines={1}>
+                {locationDisplay}
+              </Text>
+            </View>
+            <Ionicons name="chevron-down" size={18} color={APP_LIME} />
+          </Pressable>
+          <Pressable
+            style={styles.gpsRefreshMiniBtn}
+            onPress={refreshGps}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh current location"
+          >
+            <Ionicons name="locate" size={16} color={APP_LIME} />
+          </Pressable>
+        </View>
+
+        {geoStatus === "permission_denied" || geoStatus === "gps_disabled" || geoStatus === "unavailable" || preciseMissing ? (
+          <View style={styles.geoBanner}>
+            <View style={styles.geoBannerHead}>
+              <Ionicons name="warning-outline" size={18} color="#fde047" />
+              <Text style={styles.geoBannerTitle}>
+                {preciseMissing
+                  ? "Approximate location enabled"
+                  : geoStatus === "permission_denied"
+                    ? "Location permission needed"
+                    : "Current location unavailable"}
+              </Text>
+            </View>
+            <Text style={styles.geoBannerText}>
+              {preciseMissing
+                ? "Turn on Precise location in App Settings so CropVibe detects your exact village instead of a nearby tower."
+                : geoError}
             </Text>
+            <View style={styles.geoBannerActions}>
+              {Platform.OS !== "web" ? (
+                <Pressable
+                  style={styles.geoActionPrimary}
+                  onPress={() =>
+                    openRentalLocationSettings(
+                      preciseMissing || geoStatus === "permission_denied" ? "permission" : "gps"
+                    )
+                  }
+                >
+                  <Text style={styles.geoActionPrimaryText}>
+                    {preciseMissing
+                      ? "Enable exact location"
+                      : geoStatus === "permission_denied"
+                        ? "Allow permission"
+                        : "Turn on location"}
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable style={styles.geoActionSecondary} onPress={refreshGps}>
+                <Text style={styles.geoActionSecondaryText}>Retry</Text>
+              </Pressable>
+              <Pressable style={styles.geoActionSecondary} onPress={() => setMapMode("manual")}>
+                <Text style={styles.geoActionSecondaryText}>Choose on map</Text>
+              </Pressable>
+            </View>
           </View>
-          <Ionicons name="chevron-down" size={18} color={APP_LIME} />
-        </Pressable>
+        ) : null}
 
         <View style={styles.searchBar}>
           <Ionicons name="search" size={18} color={APP_LIME} />
@@ -488,6 +590,16 @@ export function RentalBookingsPortalScreen() {
 
         {query.trim().length > 0 && filteredListings.length === 0 && filteredExplore.length === 0 ? (
           <Text style={styles.empty}>No rentals match "{query.trim()}".</Text>
+        ) : !query.trim() && locationLat != null && locationLng != null && !loadingListings && liveListings.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Ionicons name="location-outline" size={22} color={APP_LIME} />
+            <View style={styles.emptyBoxCopy}>
+              <Text style={styles.emptyBoxTitle}>No nearby rentals</Text>
+              <Text style={styles.emptyBoxSub}>
+                No approved rentals found near {location}.
+              </Text>
+            </View>
+          </View>
         ) : null}
 
         {filteredExplore.length > 0 ? (
@@ -565,32 +677,62 @@ export function RentalBookingsPortalScreen() {
         ) : (
           <>
             {(showAllBookings ? bookings : bookings.slice(0, 3)).map((booking) => {
-              const colors = bookingStatusColors(booking.status);
+              const rawStatus = String(booking.status || "").toLowerCase();
+              const left = minutesLeft(booking.paymentDueAt, clock);
+              const paymentExpired = rawStatus === "payment_pending" && left === 0;
+              const effectiveStatus = paymentExpired ? "expired" : rawStatus;
+              const canPayNow = rawStatus === "payment_pending" && !paymentExpired;
+              const colors = bookingStatusColors(effectiveStatus);
+              const amount = Number(booking.amount);
               return (
-                <Pressable
-                  key={booking.id}
-                  style={styles.bookingCard}
-                  onPress={() => setSelectedBooking(booking)}
-                  accessibilityRole="button"
-                >
-                  <View style={styles.bookingIconWell}>
-                    <MaterialCommunityIcons name="tractor" size={20} color={APP_LIME} />
-                  </View>
-                  <View style={styles.bookingCopy}>
-                    <Text style={styles.bookingTitle} numberOfLines={1}>
-                      {booking.title}
+                <View key={booking.id} style={styles.bookingCard}>
+                  <Pressable
+                    style={styles.bookingCardMain}
+                    onPress={() => setSelectedBooking(booking)}
+                    accessibilityRole="button"
+                  >
+                    <View style={styles.bookingIconWell}>
+                      <MaterialCommunityIcons name="tractor" size={20} color={APP_LIME} />
+                    </View>
+                    <View style={styles.bookingCopy}>
+                      <Text style={styles.bookingTitle} numberOfLines={1}>
+                        {booking.title}
+                      </Text>
+                      <Text style={styles.bookingMeta} numberOfLines={1}>
+                        {formatBookingDateDisplay(booking.date)}
+                        {booking.time ? ` · ${booking.time}` : ""}
+                        {cleanBookingPlace(booking.location) ? ` · ${cleanBookingPlace(booking.location)}` : ""}
+                      </Text>
+                      {Number.isFinite(amount) && amount > 0 ? (
+                        <Text style={styles.bookingAmountText}>{rupee(amount)}</Text>
+                      ) : null}
+                    </View>
+                    <View style={[styles.statusPill, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+                      <Text style={[styles.statusText, { color: colors.text }]}>
+                        {formatBookingStatusLabel(effectiveStatus)}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  {canPayNow ? (
+                    <View style={styles.bookingPayBar}>
+                      <Text style={styles.bookingPayCountdown}>
+                        {left != null ? `Pay within ${left} min` : "30-minute payment window open"}
+                      </Text>
+                      <Pressable
+                        style={styles.bookingPayNowBtn}
+                        onPress={() => navigateToRentalCart(location, booking.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Pay now for ${booking.title}`}
+                      >
+                        <Text style={styles.bookingPayNowText}>Pay now →</Text>
+                      </Pressable>
+                    </View>
+                  ) : paymentExpired || effectiveStatus === "expired" ? (
+                    <Text style={styles.bookingExpiredNote}>
+                      Payment window ended. This request has expired.
                     </Text>
-                    <Text style={styles.bookingMeta} numberOfLines={1}>
-                      {formatBookingDateDisplay(booking.date)}
-                      {cleanBookingPlace(booking.location) ? ` · ${cleanBookingPlace(booking.location)}` : ""}
-                    </Text>
-                  </View>
-                  <View style={[styles.statusPill, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-                    <Text style={[styles.statusText, { color: colors.text }]}>
-                      {formatBookingStatusLabel(booking.status)}
-                    </Text>
-                  </View>
-                </Pressable>
+                  ) : null}
+                </View>
               );
             })}
             {bookings.length > 3 ? (
@@ -621,7 +763,7 @@ export function RentalBookingsPortalScreen() {
               style={styles.sheetRow}
               onPress={() => {
                 setLocationOpen(false);
-                setMapMode("current");
+                refreshGps();
               }}
             >
               <Ionicons name="navigate" size={18} color={APP_LIME} />
@@ -643,57 +785,99 @@ export function RentalBookingsPortalScreen() {
       <Modal visible={Boolean(selectedBooking)} transparent animationType="fade" onRequestClose={() => setSelectedBooking(null)}>
         <Pressable style={styles.backdrop} onPress={() => setSelectedBooking(null)}>
           <Pressable style={styles.detailSheet} onPress={() => undefined}>
-            {selectedBooking ? (
-              <>
-                <View style={styles.detailHead}>
-                  <Text style={styles.detailTitle}>{selectedBooking.title}</Text>
-                  <Pressable onPress={() => setSelectedBooking(null)} hitSlop={8}>
-                    <Ionicons name="close" size={22} color={APP_TEXT} />
-                  </Pressable>
-                </View>
-                <View style={styles.detailBox}>
-                  <Text style={styles.detailRowText}>
-                    <Text style={styles.detailRowLabel}>Status: </Text>
-                    {formatBookingStatusLabel(selectedBooking.status)}
-                  </Text>
-                  <Text style={styles.detailRowText}>
-                    <Text style={styles.detailRowLabel}>Date: </Text>
-                    {formatBookingDateDisplay(selectedBooking.date)}
-                  </Text>
-                  <Text style={styles.detailRowText}>
-                    <Text style={styles.detailRowLabel}>Location: </Text>
-                    {cleanBookingPlace(selectedBooking.location) || "On-site"}
-                  </Text>
-                  {selectedBooking.note ? (
+            {selectedBooking ? (() => {
+              const rawStatus = String(selectedBooking.status || "").toLowerCase();
+              const left = minutesLeft(selectedBooking.paymentDueAt, clock);
+              const paymentExpired = rawStatus === "payment_pending" && left === 0;
+              const effectiveStatus = paymentExpired ? "expired" : rawStatus;
+              const canPaySelected = rawStatus === "payment_pending" && !paymentExpired;
+              const amount = Number(selectedBooking.amount);
+              return (
+                <>
+                  <View style={styles.detailHead}>
+                    <Text style={styles.detailTitle}>{selectedBooking.title}</Text>
+                    <Pressable onPress={() => setSelectedBooking(null)} hitSlop={8}>
+                      <Ionicons name="close" size={22} color={APP_TEXT} />
+                    </Pressable>
+                  </View>
+                  <View style={styles.detailBox}>
                     <Text style={styles.detailRowText}>
-                      <Text style={styles.detailRowLabel}>Details: </Text>
-                      {selectedBooking.note}
+                      <Text style={styles.detailRowLabel}>Status: </Text>
+                      {formatBookingStatusLabel(effectiveStatus)}
+                      {canPaySelected && left != null ? ` (${left} min left)` : ""}
                     </Text>
-                  ) : null}
-                </View>
-                <Pressable style={styles.detailCloseBtn} onPress={() => setSelectedBooking(null)}>
-                  <Text style={styles.detailCloseText}>Done</Text>
-                </Pressable>
-              </>
-            ) : null}
+                    <Text style={styles.detailRowText}>
+                      <Text style={styles.detailRowLabel}>Date: </Text>
+                      {formatBookingDateDisplay(selectedBooking.date)}
+                      {selectedBooking.time ? ` · ${selectedBooking.time}` : ""}
+                    </Text>
+                    <Text style={styles.detailRowText}>
+                      <Text style={styles.detailRowLabel}>Location: </Text>
+                      {cleanBookingPlace(selectedBooking.location) || "On-site"}
+                    </Text>
+                    {Number.isFinite(amount) && amount > 0 ? (
+                      <Text style={styles.detailRowText}>
+                        <Text style={styles.detailRowLabel}>Amount: </Text>
+                        {rupee(amount)}
+                      </Text>
+                    ) : null}
+                    {selectedBooking.note ? (
+                      <Text style={styles.detailRowText}>
+                        <Text style={styles.detailRowLabel}>Details: </Text>
+                        {selectedBooking.note}
+                      </Text>
+                    ) : null}
+                    {paymentExpired || effectiveStatus === "expired" ? (
+                      <Text style={styles.bookingExpiredNote}>
+                        Payment window ended. This request has expired.
+                      </Text>
+                    ) : null}
+                  </View>
+                  {canPaySelected ? (
+                    <Pressable
+                      style={styles.detailCloseBtn}
+                      onPress={() => {
+                        const id = selectedBooking.id;
+                        setSelectedBooking(null);
+                        navigateToRentalCart(location, id);
+                      }}
+                    >
+                      <Text style={styles.detailCloseText}>
+                        Pay now{left != null ? ` (${left} min left)` : ""} →
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable style={styles.detailCloseBtn} onPress={() => setSelectedBooking(null)}>
+                      <Text style={styles.detailCloseText}>Done</Text>
+                    </Pressable>
+                  )}
+                </>
+              );
+            })() : null}
           </Pressable>
         </Pressable>
       </Modal>
       <LocationMapPicker
         open={mapMode !== null}
         mode={mapMode || "auto"}
-        label={location === "Add location" ? "" : location}
+        label={
+          location === "Add location" ||
+          location === "Detecting location..." ||
+          location === "Detecting current location..." ||
+          location === "Finding address..." ||
+          location === "Location unavailable"
+            ? ""
+            : location
+        }
         lat={locationLat}
         lng={locationLng}
         onClose={() => setMapMode(null)}
         onSelect={(value) => {
-          setLocation(value.label);
-          setLocationLat(value.lat);
-          setLocationLng(value.lng);
-          void writeRentalPlace({ label: value.label, lat: value.lat, lng: value.lng });
+          setManualLocation({ label: value.label, lat: value.lat, lng: value.lng });
           setMapMode(null);
         }}
       />
+      {gpsBridgeElement}
     </View>
   );
 }
@@ -737,7 +921,7 @@ const styles = StyleSheet.create({
   locationPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 8,
     marginTop: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -745,6 +929,13 @@ const styles = StyleSheet.create({
     backgroundColor: "#1B1F1B",
     borderWidth: 1,
     borderColor: "rgba(201, 255, 53, 0.22)"
+  },
+  locationPillMain: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 0
   },
   locationIconWell: {
     width: 32,
@@ -946,15 +1137,18 @@ const styles = StyleSheet.create({
   emptyBoxTitle: { color: "#ffffff", fontSize: 14, fontWeight: "800" },
   emptyBoxSub: { color: APP_TEXT_MUTED, fontSize: 12, marginTop: 2, lineHeight: 17 },
   bookingCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
     borderRadius: 16,
     backgroundColor: "#1B1F1B",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.08)",
     padding: 12,
-    marginBottom: 10
+    marginBottom: 10,
+    gap: 10
+  },
+  bookingCardMain: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12
   },
   bookingIconWell: {
     width: 40,
@@ -967,6 +1161,25 @@ const styles = StyleSheet.create({
   bookingCopy: { flex: 1, minWidth: 0 },
   bookingTitle: { color: "#ffffff", fontSize: 15, fontWeight: "800" },
   bookingMeta: { color: APP_TEXT_MUTED, fontSize: 12, marginTop: 3 },
+  bookingAmountText: { color: APP_LIME, fontSize: 13, fontWeight: "800", marginTop: 3 },
+  bookingPayBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255,255,255,0.08)"
+  },
+  bookingPayCountdown: { color: "#fde047", fontSize: 12, fontWeight: "700", flex: 1 },
+  bookingPayNowBtn: {
+    backgroundColor: APP_LIME,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8
+  },
+  bookingPayNowText: { color: APP_TEXT_ON_LIME, fontSize: 12, fontWeight: "800" },
+  bookingExpiredNote: { color: "#fca5a5", fontSize: 12, fontWeight: "600", marginTop: 2 },
   statusPill: {
     borderWidth: 1,
     borderRadius: 999,
@@ -1021,5 +1234,42 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  detailCloseText: { color: APP_TEXT_ON_LIME, fontSize: 14, fontWeight: "800" }
+  detailCloseText: { color: APP_TEXT_ON_LIME, fontSize: 14, fontWeight: "800" },
+  gpsRefreshMiniBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "rgba(201, 255, 53, 0.12)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  geoBanner: {
+    marginTop: 10,
+    borderRadius: 16,
+    backgroundColor: "#262313",
+    borderWidth: 1,
+    borderColor: "rgba(253, 224, 71, 0.38)",
+    padding: 12,
+    gap: 8
+  },
+  geoBannerHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  geoBannerTitle: { color: "#fde047", fontSize: 14, fontWeight: "800" },
+  geoBannerText: { color: "#f3f4f6", fontSize: 12, lineHeight: 18 },
+  geoBannerActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
+  geoActionPrimary: {
+    backgroundColor: APP_LIME,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 7
+  },
+  geoActionPrimaryText: { color: APP_TEXT_ON_LIME, fontSize: 12, fontWeight: "800" },
+  geoActionSecondary: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+    backgroundColor: "#1B1F1B",
+    paddingHorizontal: 12,
+    paddingVertical: 7
+  },
+  geoActionSecondaryText: { color: APP_TEXT, fontSize: 12, fontWeight: "700" }
 });

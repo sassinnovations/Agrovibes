@@ -94,9 +94,9 @@ export function navigateToRentalCategory(
   navigationRef.navigate("RentalCategory", params);
 }
 
-export function navigateToRentalCart(location?: string) {
+export function navigateToRentalCart(location?: string, bookingId?: number) {
   if (!navigationRef.isReady()) return;
-  navigationRef.navigate("RentalCart", { location });
+  navigationRef.navigate("RentalCart", { location, ...(bookingId ? { bookingId } : {}) });
 }
 
 export function navigateToRentalBooking(listing: { id: string; title: string; category: string }, location: string) {
