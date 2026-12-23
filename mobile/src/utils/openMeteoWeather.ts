@@ -263,10 +263,21 @@ function placeFromHit(hit: {
   };
 }
 
-async function fetchJson(url: string) {
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!res.ok) throw new Error(`Weather lookup failed (${res.status})`);
-  return res.json();
+async function fetchJson(url: string, timeoutMs = 7000, extraHeaders?: Record<string, string>) {
+  const headers: Record<string, string> = { Accept: "application/json", ...(extraHeaders || {}) };
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const res = await Promise.race([
+      fetch(url, { headers }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Request timed out")), timeoutMs);
+      })
+    ]);
+    if (!res.ok) throw new Error(`Weather lookup failed (${res.status})`);
+    return res.json();
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function nearestHourIndex(times: string[] | undefined, iso: string | undefined) {
@@ -294,7 +305,7 @@ export async function searchOpenMeteoPlaces(query: string, limit = 6): Promise<W
   return rows.map(placeFromHit).filter((row) => isUsableLatLng(row.lat, row.lng));
 }
 
-async function reverseGeocodePlace(lat: number, lng: number): Promise<WeatherPlace | null> {
+export async function reverseGeocodePlace(lat: number, lng: number): Promise<WeatherPlace | null> {
   // Open-Meteo geocoding has /v1/search only (no /v1/reverse). Use BigDataCloud's
   // CORS-friendly client reverse API, then fall back to Nominatim.
   try {
@@ -323,15 +334,21 @@ async function reverseGeocodePlace(lat: number, lng: number): Promise<WeatherPla
     /* try Nominatim */
   }
   try {
+    const isNative = typeof document === "undefined";
     const data = (await fetchJson(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=12&addressdetails=1`
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+      7000,
+      isNative ? { "User-Agent": "CropVibeApp/1.0 (support@cropvibe.com)" } : undefined
     )) as {
       name?: string;
       display_name?: string;
       address?: {
+        hamlet?: string;
+        village?: string;
+        suburb?: string;
+        neighbourhood?: string;
         city?: string;
         town?: string;
-        village?: string;
         county?: string;
         state_district?: string;
         state?: string;
@@ -339,7 +356,9 @@ async function reverseGeocodePlace(lat: number, lng: number): Promise<WeatherPla
       };
     };
     const addr = data.address || {};
-    const name = String(addr.city || addr.town || addr.village || data.name || "").trim();
+    const name = String(
+      addr.hamlet || addr.village || addr.suburb || addr.neighbourhood || addr.town || addr.city || data.name || ""
+    ).trim();
     const admin1 = String(addr.state || "").trim();
     const admin2 = String(addr.state_district || addr.county || "").trim();
     const country = String(addr.country || "").trim();
@@ -357,6 +376,87 @@ async function reverseGeocodePlace(lat: number, lng: number): Promise<WeatherPla
     /* fall through */
   }
   return null;
+}
+
+export async function reverseGeocodeExactLabel(
+  lat: number,
+  lng: number,
+  googleMapsKey?: string | null
+): Promise<string | null> {
+  const key = String(googleMapsKey || "").trim();
+  if (key) {
+    const isNative = typeof document === "undefined";
+    const geoUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(`${lat},${lng}`)}&key=${encodeURIComponent(key)}`;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const data = (await fetchJson(
+          geoUrl,
+          7000,
+          isNative ? { Referer: "https://www.cropvibe.com/" } : undefined
+        )) as {
+          status?: string;
+          results?: Array<{
+            formatted_address?: string;
+            types?: string[];
+            address_components?: Array<{ long_name?: string; types?: string[] }>;
+          }>;
+        };
+        if (data?.status === "OK" && Array.isArray(data.results) && data.results.length > 0) {
+          const cleanPlusCode = (raw: string) =>
+            raw.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4},?\s*/i, "").trim();
+          const isPurePlus = (r: { types?: string[] }) =>
+            Array.isArray(r.types) && r.types.length === 1 && r.types[0] === "plus_code";
+          const isFineType = (r: { types?: string[] }) =>
+            Array.isArray(r.types) &&
+            r.types.some((t) =>
+              [
+                "street_address",
+                "premise",
+                "subpremise",
+                "establishment",
+                "point_of_interest",
+                "sublocality",
+                "sublocality_level_1",
+                "sublocality_level_2",
+                "neighborhood",
+                "locality"
+              ].includes(t)
+            );
+
+          const candidates = [
+            ...data.results.filter((r) => !isPurePlus(r) && isFineType(r)),
+            ...data.results.filter((r) => !isPurePlus(r)),
+            ...data.results
+          ];
+          for (const item of candidates) {
+            const cleaned = cleanPlusCode(String(item?.formatted_address || ""));
+            if (cleaned && cleaned.includes(",")) {
+              return cleaned;
+            }
+          }
+          const firstComps = data.results[0]?.address_components || [];
+          const pickComp = (t: string) => firstComps.find((c) => c.types?.includes(t))?.long_name;
+          const built = [
+            pickComp("sublocality_level_1") || pickComp("sublocality") || pickComp("locality"),
+            pickComp("administrative_area_level_1"),
+            pickComp("postal_code"),
+            pickComp("country")
+          ]
+            .filter(Boolean)
+            .join(", ");
+          if (built) return built;
+          break;
+        }
+        if (data?.status === "ZERO_RESULTS") break;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    }
+  }
+  const hit = await reverseGeocodePlace(lat, lng);
+  return hit?.label ? String(hit.label).trim() : null;
 }
 
 async function resolvePlace(params?: { q?: string; lat?: number; lng?: number }): Promise<WeatherPlace> {

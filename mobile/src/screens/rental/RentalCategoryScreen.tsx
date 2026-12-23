@@ -15,6 +15,8 @@ import { portalCategoryForListing, RENTAL_CATEGORIES, rentalCategoryById } from 
 import { RENTAL_CATALOG_SUBS, rentalSubCategoryForListing, type RentalCatalogItem, type RentalCatalogSub } from "./rentalCatalog";
 import { displayDateToIso, isSlotPast, isoToDisplayDate, todayIso } from "./rentalBookingTime";
 import { addRentalCartLine, setRentalCartLine } from "./rentalCart";
+import { filterRentalsWithinRadius, MAX_RENTAL_RADIUS_KM } from "./rentalLocationFilter";
+import { readRentalPlace } from "./rentalPlace";
 import { providerCoverFor } from "../provider/dashboard/providerAssets";
 
 const BACK_ICON = require("../../../assets/market/back-icon.png");
@@ -103,11 +105,11 @@ function liveListingToCatalog(row: {
   };
 }
 
-function parseCoord(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value) && value !== 0) return value;
+function parseCoord(value: unknown, maxAbs: number): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= maxAbs) return value;
   if (typeof value === "string" && value.trim()) {
     const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed !== 0) return parsed;
+    if (Number.isFinite(parsed) && Math.abs(parsed) <= maxAbs) return parsed;
   }
   return undefined;
 }
@@ -117,9 +119,17 @@ export function RentalCategoryScreen() {
   const { token, user } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, "RentalCategory">>();
-  const location = route.params?.location || "Telangana";
-  const nearLat = parseCoord(route.params?.lat);
-  const nearLng = parseCoord(route.params?.lng);
+  const routeLocation = route.params?.location || "Add location";
+  const routeLat = parseCoord(route.params?.lat, 90);
+  const routeLng = parseCoord(route.params?.lng, 180);
+  const [resolvedPlace, setResolvedPlace] = useState<{ label: string; lat?: number; lng?: number }>({
+    label: routeLocation,
+    lat: routeLat,
+    lng: routeLng
+  });
+  const location = resolvedPlace.label || routeLocation;
+  const nearLat = resolvedPlace.lat;
+  const nearLng = resolvedPlace.lng;
   const category = rentalCategoryById(route.params?.categoryId || "");
   const routeSub = String(route.params?.sub || "").trim();
   const focusListingId = String(route.params?.focusListingId || "").trim();
@@ -256,22 +266,47 @@ export function RentalCategoryScreen() {
     useCallback(() => {
       let active = true;
       setLoadingLive(true);
-      void fetchRentalListings(token, { lat: nearLat, lng: nearLng })
-        .then((data) => {
+      void (async () => {
+        let activeLat = routeLat;
+        let activeLng = routeLng;
+        let activeLabel = routeLocation;
+        if (activeLat == null || activeLng == null) {
+          const saved = await readRentalPlace().catch(() => null);
+          if (saved && saved.lat != null && saved.lng != null) {
+            activeLat = saved.lat;
+            activeLng = saved.lng;
+            activeLabel = saved.label || activeLabel;
+          }
+        }
+        if (!active) return;
+        setResolvedPlace({ label: activeLabel, lat: activeLat, lng: activeLng });
+        if (activeLat == null || activeLng == null) {
+          setLiveItems([]);
+          setLoadingLive(false);
+          return;
+        }
+        try {
+          const data = await fetchRentalListings(token, {
+            lat: activeLat,
+            lng: activeLng,
+            radiusKm: MAX_RENTAL_RADIUS_KM,
+            requireLocation: true
+          });
           if (!active) return;
-          const approved = (data.listings || []).filter((row) => String(row.status || "").toLowerCase() === "approved");
-          setLiveItems(approved.map(liveListingToCatalog));
-        })
-        .catch(() => {
+          const approved = (data.listings || []).filter(
+            (row) => String(row.status || "").toLowerCase() === "approved"
+          );
+          setLiveItems(filterRentalsWithinRadius(approved, MAX_RENTAL_RADIUS_KM).map(liveListingToCatalog));
+        } catch {
           if (active) setLiveItems([]);
-        })
-        .finally(() => {
+        } finally {
           if (active) setLoadingLive(false);
-        });
+        }
+      })();
       return () => {
         active = false;
       };
-    }, [nearLat, nearLng, token])
+    }, [routeLat, routeLng, routeLocation, token])
   );
 
   useEffect(() => {
@@ -473,9 +508,15 @@ export function RentalCategoryScreen() {
             {!loadingLive && items.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Ionicons name="construct-outline" size={26} color={APP_LIME} />
-                <Text style={styles.emptyTitle}>No equipment listed here yet</Text>
+                <Text style={styles.emptyTitle}>
+                  {nearLat == null || nearLng == null
+                    ? "Location required"
+                    : "No equipment near you"}
+                </Text>
                 <Text style={styles.emptyLive}>
-                  Approved provider listings in this category will appear here automatically.
+                  {nearLat == null || nearLng == null
+                    ? "Allow location access or choose your farm location in Rentals to view nearby equipment."
+                    : `Approved rentals near ${location} will appear here automatically.`}
                 </Text>
               </View>
             ) : null}

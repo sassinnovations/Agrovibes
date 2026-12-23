@@ -1000,15 +1000,20 @@ export async function verifyProviderKycOtp(token: string, aadhaar: string, code:
 
 export async function fetchRentalListings(
   token?: string | null,
-  near?: { lat?: number | null; lng?: number | null }
+  near?: { lat?: number | null; lng?: number | null; radiusKm?: number | null; requireLocation?: boolean }
 ) {
   const params = new URLSearchParams();
-  if (Number.isFinite(Number(near?.lat)) && Number.isFinite(Number(near?.lng))) {
-    params.set("lat", String(near?.lat));
-    params.set("lng", String(near?.lng));
+  if (near?.lat != null && near?.lng != null && Number.isFinite(Number(near.lat)) && Number.isFinite(Number(near.lng))) {
+    params.set("lat", String(near.lat));
+    params.set("lng", String(near.lng));
+    params.set("radiusKm", String(near.radiusKm ?? 10));
+  } else if (near?.requireLocation) {
+    params.set("requireLocation", "1");
   }
   const query = params.toString();
   return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/listings${query ? `?${query}` : ""}`, token ?? null)) as {
+    radiusKm?: number;
+    locationRequired?: boolean;
     listings: Array<{
       id: number;
       title: string;

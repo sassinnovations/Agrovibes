@@ -112,9 +112,19 @@ function buildPickerHtml(
       var addr = document.getElementById("addr");
       var ok = document.getElementById("ok");
       addr.textContent = next ? next.label : "Search, tap the map, or drag the pin.";
-      ok.disabled = !next;
+      var typed = String(document.getElementById("q").value || "").trim();
+      ok.disabled = !(next || typed);
     }
+    document.getElementById("q").addEventListener("input", function() {
+      var typed = String(document.getElementById("q").value || "").trim();
+      document.getElementById("ok").disabled = !(picked || typed);
+    });
     document.getElementById("ok").onclick = function() {
+      var typed = String(document.getElementById("q").value || "").trim();
+      if (typed && (!picked || typed !== picked.label) && typeof window._searchAndConfirm === "function") {
+        window._searchAndConfirm(typed);
+        return;
+      }
       if (picked) send({ t: "ok", label: picked.label, lat: picked.lat, lng: picked.lng });
     };
     window.gm_authFailure = function() {
@@ -132,34 +142,64 @@ function buildPickerHtml(
         });
         var marker = new maps.Marker({ map: map, position: start, draggable: true, visible: hasSaved });
         var geocoder = new maps.Geocoder();
-        function applyPoint(nextLat, nextLng, nextLabel) {
+        function applyPoint(nextLat, nextLng, nextLabel, andConfirm) {
           marker.setVisible(true);
           marker.setPosition({ lat: nextLat, lng: nextLng });
           map.setCenter({ lat: nextLat, lng: nextLng });
           map.setZoom(16);
           if (nextLabel) {
-            setPicked({ label: nextLabel, lat: nextLat, lng: nextLng });
+            var nextObj = { label: nextLabel, lat: nextLat, lng: nextLng };
+            setPicked(nextObj);
             document.getElementById("q").value = nextLabel;
+            if (andConfirm) send({ t: "ok", label: nextObj.label, lat: nextObj.lat, lng: nextObj.lng });
             return;
           }
           geocoder.geocode({ location: { lat: nextLat, lng: nextLng } }, function(results, status) {
-            var formatted = status === "OK" && results && results[0] && results[0].formatted_address
+            var raw = status === "OK" && results && results[0] && results[0].formatted_address
               ? results[0].formatted_address
-              : nextLat.toFixed(5) + ", " + nextLng.toFixed(5);
-            setPicked({ label: formatted, lat: nextLat, lng: nextLng });
+              : "";
+            var cleaned = raw.replace(/^[A-Z0-9]{4,8}\\+[A-Z0-9]{2,4},?\\s*/i, "").trim();
+            var formatted = cleaned || raw || (nextLat.toFixed(5) + ", " + nextLng.toFixed(5));
+            var nextObj = { label: formatted, lat: nextLat, lng: nextLng };
+            setPicked(nextObj);
             document.getElementById("q").value = formatted;
+            if (andConfirm) send({ t: "ok", label: nextObj.label, lat: nextObj.lat, lng: nextObj.lng });
           });
         }
-        function searchPlace() {
-          var q = String(document.getElementById("q").value || "").trim();
+        function searchPlace(andConfirm, overrideQuery) {
+          var q = String(overrideQuery != null ? overrideQuery : (document.getElementById("q").value || "")).trim();
           if (!q) return;
-          geocoder.geocode({ address: q }, function(results, status) {
-            if (status !== "OK" || !results || !results[0] || !results[0].geometry) return;
-            var loc = results[0].geometry.location;
+          var isPin = /^[0-9]{6}$/.test(q);
+          var req = isPin ? { address: q, componentRestrictions: { country: "IN" } } : { address: q };
+          geocoder.geocode(req, function(results, status) {
+            if (status !== "OK" || !results || !results[0] || !results[0].geometry) {
+              setHint("No matching place found.");
+              return;
+            }
+            var top = results[0];
+            var loc = top.geometry.location;
+            var labelText = top.formatted_address;
+            if (isPin && top.types && top.types.indexOf("postal_code") !== -1 && labelText) {
+              var cityPart = String(labelText).split(",")[0].trim();
+              if (cityPart && cityPart.toLowerCase() !== "unnamed road") {
+                geocoder.geocode({ address: labelText.replace(/[0-9]{6},?\\s*/g, "") }, function(r2, s2) {
+                  if (s2 === "OK" && r2 && r2[0] && r2[0].geometry && r2[0].types && r2[0].types.indexOf("postal_code") === -1) {
+                    var townLoc = r2[0].geometry.location;
+                    setHint("");
+                    applyPoint(townLoc.lat(), townLoc.lng(), labelText, Boolean(andConfirm));
+                    return;
+                  }
+                  setHint("");
+                  applyPoint(loc.lat(), loc.lng(), labelText, Boolean(andConfirm));
+                });
+                return;
+              }
+            }
             setHint("");
-            applyPoint(loc.lat(), loc.lng(), results[0].formatted_address);
+            applyPoint(loc.lat(), loc.lng(), labelText, Boolean(andConfirm));
           });
         }
+        window._searchAndConfirm = function(q) { searchPlace(true, q); };
         function reportGeo(code, text) {
           setHint(text);
           send({ t: "geo", code: code, message: text });
@@ -184,8 +224,8 @@ function buildPickerHtml(
           }
           navigator.geolocation.getCurrentPosition(success, function(err) {
             if (err && err.code === 1) { fail(err); return; }
-            navigator.geolocation.getCurrentPosition(success, fail, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-          }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+            navigator.geolocation.getCurrentPosition(success, fail, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+          }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
         }
         window.requestDeviceLocation = requestDeviceLocation;
         map.addListener("click", function(e) { if (e.latLng) { setHint(""); applyPoint(e.latLng.lat(), e.latLng.lng()); } });
@@ -195,28 +235,56 @@ function buildPickerHtml(
         });
         try {
           var autocomplete = new maps.places.Autocomplete(document.getElementById("q"), {
-            fields: ["formatted_address", "geometry", "name"]
+            fields: ["formatted_address", "geometry", "name", "types"]
           });
           autocomplete.addListener("place_changed", function() {
             var place = autocomplete.getPlace();
             if (!place || !place.geometry || !place.geometry.location) return;
             var loc = place.geometry.location;
+            var placeLabel = place.formatted_address || place.name || "";
+            var isPostal = place.types && place.types.indexOf("postal_code") !== -1;
+            if (isPostal && placeLabel) {
+              var townQuery = String(placeLabel).replace(/[0-9]{6},?\\s*/g, "").trim();
+              if (townQuery) {
+                geocoder.geocode({ address: townQuery }, function(r2, s2) {
+                  if (s2 === "OK" && r2 && r2[0] && r2[0].geometry && r2[0].types && r2[0].types.indexOf("postal_code") === -1) {
+                    var townLoc = r2[0].geometry.location;
+                    setHint("");
+                    applyPoint(townLoc.lat(), townLoc.lng(), placeLabel);
+                    return;
+                  }
+                  setHint("");
+                  applyPoint(loc.lat(), loc.lng(), placeLabel);
+                });
+                return;
+              }
+            }
             setHint("");
-            applyPoint(loc.lat(), loc.lng(), place.formatted_address || place.name);
+            applyPoint(loc.lat(), loc.lng(), placeLabel);
           });
         } catch (_placesErr) {}
-        document.getElementById("go").onclick = searchPlace;
+        document.getElementById("go").onclick = function() { searchPlace(false); };
         document.getElementById("q").addEventListener("keydown", function(e) {
-          if (e.key === "Enter") { e.preventDefault(); searchPlace(); }
+          if (e.key === "Enter") { e.preventDefault(); searchPlace(false); }
         });
         document.getElementById("me").onclick = requestDeviceLocation;
         var pickMode = ${JSON.stringify(mode)};
+        var isPlaceholder = picked && picked.label && (/^-?\\d+(\\.\\d+)?,\\s*-?\\d+(\\.\\d+)?$/.test(picked.label) || /^(Finding address|Detecting)/i.test(picked.label));
         if (pickMode === "current") requestDeviceLocation();
         else if (pickMode === "manual") {
           setHint("Search for the place, or drop the pin on the map.");
+          if (hasSaved && isPlaceholder) {
+            document.getElementById("q").value = "";
+            applyPoint(start.lat, start.lng);
+          }
           try { document.getElementById("q").focus(); } catch (_e) {}
         } else if (hasSaved) {
-          setPicked(picked);
+          if (isPlaceholder) {
+            document.getElementById("q").value = "";
+            applyPoint(start.lat, start.lng);
+          } else {
+            setPicked(picked);
+          }
         } else {
           requestDeviceLocation();
         }
@@ -339,27 +407,41 @@ function buildEmbedPickerHtml(
       }
       navigator.geolocation.getCurrentPosition(success, function(err) {
         if (err && err.code === 1) { fail(err); return; }
-        navigator.geolocation.getCurrentPosition(success, fail, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-      }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+        navigator.geolocation.getCurrentPosition(success, fail, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+      }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
     }
     window.requestDeviceLocation = requestDeviceLocation;
-    function searchPlace() {
+    function searchPlace(andConfirm) {
       var q = String(document.getElementById("q").value || "").trim();
       if (!q) return;
-      fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=" + encodeURIComponent(q), {
+      var query = /^[0-9]{6}$/.test(q) ? q + ", India" : q;
+      fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=" + encodeURIComponent(query), {
         headers: { "Accept": "application/json" }
       }).then(function(r){ return r.json(); }).then(function(rows) {
         if (!rows || !rows[0]) { setHint("No matching place found."); return; }
         setHint("");
-        showPoint(Number(rows[0].lat), Number(rows[0].lon), rows[0].display_name);
+        var latVal = Number(rows[0].lat);
+        var lngVal = Number(rows[0].lon);
+        var disp = rows[0].display_name;
+        showPoint(latVal, lngVal, disp);
+        if (andConfirm) send({ t: "ok", label: disp, lat: latVal, lng: lngVal });
       }).catch(function() { setHint("Search failed. Try another place name."); });
     }
+    document.getElementById("q").addEventListener("input", function() {
+      var typed = String(document.getElementById("q").value || "").trim();
+      document.getElementById("ok").disabled = !(picked || typed);
+    });
     document.getElementById("ok").onclick = function() {
+      var typed = String(document.getElementById("q").value || "").trim();
+      if (typed && (!picked || typed !== picked.label)) {
+        searchPlace(true);
+        return;
+      }
       if (picked) send({ t: "ok", label: picked.label, lat: picked.lat, lng: picked.lng });
     };
-    document.getElementById("go").onclick = searchPlace;
+    document.getElementById("go").onclick = function() { searchPlace(false); };
     document.getElementById("q").addEventListener("keydown", function(e) {
-      if (e.key === "Enter") { e.preventDefault(); searchPlace(); }
+      if (e.key === "Enter") { e.preventDefault(); searchPlace(false); }
     });
     document.getElementById("me").onclick = requestDeviceLocation;
     var pickMode = ${JSON.stringify(mode)};
@@ -396,17 +478,32 @@ export function LocationMapPicker({ open, apiKey, label, lat, lng, mode = "auto"
   const [useEmbed, setUseEmbed] = useState(false);
   const [geoNotice, setGeoNotice] = useState("");
   const [geoKind, setGeoKind] = useState<"permission" | "services" | "">("");
+  const [openedSeed, setOpenedSeed] = useState<{ label: string; lat?: number | null; lng?: number | null; mode: "auto" | "current" | "manual" }>(() => ({
+    label,
+    lat,
+    lng,
+    mode
+  }));
+  const prevOpenRef = useRef(false);
+  const latestPropsRef = useRef({ label, lat, lng, mode });
+  latestPropsRef.current = { label, lat, lng, mode };
 
   useEffect(() => {
+    const justOpened = !prevOpenRef.current && open;
+    prevOpenRef.current = open;
     if (!open) {
       setConfigReady(false);
       setResolvedKey("");
       setOriginIndex(0);
       setUseEmbed(false);
-      setAndroidGeoReady(hasSavedMapCoords(lat, lng) || Platform.OS !== "android");
+      setAndroidGeoReady(hasSavedMapCoords(latestPropsRef.current.lat, latestPropsRef.current.lng) || Platform.OS !== "android");
       setGeoNotice("");
       setGeoKind("");
       return;
+    }
+    const seed = justOpened ? latestPropsRef.current : openedSeed;
+    if (justOpened) {
+      setOpenedSeed(seed);
     }
     let active = true;
     void fetchMapsConfig(token)
@@ -424,7 +521,7 @@ export function LocationMapPicker({ open, apiKey, label, lat, lng, mode = "auto"
         setUseEmbed(!key);
         setConfigReady(true);
       });
-    if (hasSavedMapCoords(lat, lng) || Platform.OS !== "android") {
+    if (hasSavedMapCoords(seed.lat, seed.lng) || Platform.OS !== "android") {
       setAndroidGeoReady(true);
     } else {
       setAndroidGeoReady(false);
@@ -440,12 +537,12 @@ export function LocationMapPicker({ open, apiKey, label, lat, lng, mode = "auto"
     return () => {
       active = false;
     };
-  }, [open, token, apiKey, lat, lng]);
+  }, [open, token, apiKey]);
 
   const html = useMemo(() => {
-    if (useEmbed || !resolvedKey) return buildEmbedPickerHtml(label, lat, lng, mode);
-    return buildPickerHtml(resolvedKey, label, lat, lng, mode);
-  }, [useEmbed, resolvedKey, label, lat, lng, mode]);
+    if (useEmbed || !resolvedKey) return buildEmbedPickerHtml(openedSeed.label, openedSeed.lat, openedSeed.lng, openedSeed.mode);
+    return buildPickerHtml(resolvedKey, openedSeed.label, openedSeed.lat, openedSeed.lng, openedSeed.mode);
+  }, [useEmbed, resolvedKey, openedSeed]);
 
   const baseUrl = MAPS_WEBVIEW_ORIGINS[Math.min(originIndex, MAPS_WEBVIEW_ORIGINS.length - 1)];
 
