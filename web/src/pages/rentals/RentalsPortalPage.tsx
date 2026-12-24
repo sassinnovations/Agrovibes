@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import {
   bookingStatusLabel,
+  cancelRentalBooking,
   fetchMyRentalBookings,
   type CustomerRentalBooking
 } from "../../api/rentals";
@@ -151,13 +152,28 @@ export function RentalsPortalPage() {
     const status = params.get("payu");
     if (!status) return;
     if (status === "success") {
-      setPayNotice("Payment received. Your booking is confirmed.");
+      setPayNotice("Payment verified. Your booking is confirmed.");
+      void reloadBookings();
+    } else if (status === "refund_initiated") {
+      setPayError("Your payment arrived after the reservation expired and the slot was taken. A refund has been initiated.");
       void reloadBookings();
     } else {
-      setPayError("Payment did not complete. You can try again while the payment window is open.");
+      setPayError("Payment did not complete. Temporary slot reservations have been released.");
+      void reloadBookings();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
+
+  const handleCancelBooking = async (bookingId: number) => {
+    if (!token || !window.confirm("Cancel this booking and release the slot?")) return;
+    try {
+      await cancelRentalBooking(token, bookingId);
+      setPayNotice("Booking cancelled and slot released.");
+      void reloadBookings();
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : "Could not cancel this booking.");
+    }
+  };
 
   const cards = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -178,19 +194,23 @@ export function RentalsPortalPage() {
     return `/rentals/${categoryId}${search ? `?${search}` : ""}`;
   };
 
-  const hasPaymentDue = bookings.some((row) =>
-    String(row.status || "").toLowerCase() === "payment_pending" && minutesLeft(row.paymentDueAt, clock) !== 0
-  );
+  const hasPaymentDue = bookings.some((row) => {
+    const st = String(row.status || "").toLowerCase();
+    return (st === "payment_pending" || st === "reserved") && minutesLeft(row.reservationExpiresAt || row.paymentDueAt, clock) !== 0;
+  });
   const bookingCounts = {
     pending: bookings.filter((row) => String(row.status || "").toLowerCase() === "held").length,
     confirmed: bookings.filter((row) => ["confirmed", "approved"].includes(String(row.status || "").toLowerCase())).length,
-    payment: bookings.filter((row) => String(row.status || "").toLowerCase() === "payment_pending" && minutesLeft(row.paymentDueAt, clock) !== 0).length,
+    payment: bookings.filter((row) => {
+      const st = String(row.status || "").toLowerCase();
+      return (st === "payment_pending" || st === "reserved") && minutesLeft(row.reservationExpiresAt || row.paymentDueAt, clock) !== 0;
+    }).length,
     completed: bookings.filter((row) => String(row.status || "").toLowerCase() === "completed").length,
     expired: bookings.filter((row) => {
       const status = String(row.status || "").toLowerCase();
-      return status === "expired" || (status === "payment_pending" && minutesLeft(row.paymentDueAt, clock) === 0);
+      return status === "expired" || ((status === "payment_pending" || status === "reserved") && minutesLeft(row.reservationExpiresAt || row.paymentDueAt, clock) === 0);
     }).length,
-    declined: bookings.filter((row) => ["rejected", "declined"].includes(String(row.status || "").toLowerCase())).length
+    declined: bookings.filter((row) => ["rejected", "declined", "cancelled", "payment_failed"].includes(String(row.status || "").toLowerCase())).length
   };
 
   useEffect(() => {
@@ -330,14 +350,20 @@ export function RentalsPortalPage() {
         <div className="rentals-list">
           {bookings.map((booking) => {
             const status = String(booking.status || "").toLowerCase();
-            const left = minutesLeft(booking.paymentDueAt, clock);
-            const paymentExpired = status === "payment_pending" && left === 0;
+            const dueIso = booking.reservationExpiresAt || booking.paymentDueAt;
+            const left = minutesLeft(dueIso, clock);
+            const isPayableStatus = status === "payment_pending" || status === "reserved";
+            const paymentExpired = isPayableStatus && left === 0;
             const statusClass = paymentExpired ? "expired" : status.replace(/[^a-z0-9_-]/g, "-");
             const amount = Number(booking.amount);
+            const canCancel = !paymentExpired && ["reserved", "held", "payment_pending"].includes(status);
             return (
               <article key={booking.id} className={`rentals-card rentals-booking-card is-${statusClass}`}>
                 <div className="rentals-booking-card__head">
-                  <h3>{booking.title}</h3>
+                  <div>
+                    {booking.bookingCode ? <small style={{ color: "#c9ff35", fontWeight: 700, fontSize: 11 }}>{booking.bookingCode}</small> : null}
+                    <h3>{booking.title}</h3>
+                  </div>
                   <span className="rentals-booking-card__status">
                     {paymentExpired ? "Expired" : status === "held" ? "Awaiting approval" : bookingStatusLabel(booking.status)}
                   </span>
@@ -349,7 +375,7 @@ export function RentalsPortalPage() {
                 {Number.isFinite(amount) && amount > 0 ? (
                   <strong className="rentals-booking-card__amount">₹{Math.round(amount).toLocaleString("en-IN")}</strong>
                 ) : null}
-                {status === "payment_pending" && !paymentExpired ? (
+                {isPayableStatus && !paymentExpired ? (
                   <div className="rentals-booking-card__payment">
                     <span>{left != null ? `Pay within ${left} min` : "Payment is due"}</span>
                     <button type="button" onClick={() => navigate(`/rentals/cart?bookingId=${booking.id}`)}>
@@ -357,7 +383,12 @@ export function RentalsPortalPage() {
                     </button>
                   </div>
                 ) : null}
-                {paymentExpired ? <p className="rentals-booking-card__expired">Payment window ended. This request has expired.</p> : null}
+                {canCancel ? (
+                  <button type="button" style={{ background: "transparent", color: "#ffaaaa", border: "1px solid rgba(255,170,170,.25)", borderRadius: 10, padding: "6px 10px", fontSize: 12, cursor: "pointer" }} onClick={() => void handleCancelBooking(booking.id)}>
+                    Cancel &amp; release slot
+                  </button>
+                ) : null}
+                {paymentExpired ? <p className="rentals-booking-card__expired">Payment window ended. Slot has been released.</p> : null}
               </article>
             );
           })}

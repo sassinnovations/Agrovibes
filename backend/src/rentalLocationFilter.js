@@ -113,6 +113,7 @@ async function handleGetRentalListings(req, res, { query, ensureProviderListings
         l.image_url AS "imageUrl",
         l.daily_rate AS "dailyRate",
         l.rate_unit AS "rateUnit",
+        COALESCE(l.booking_mode, 'instant') AS "bookingMode",
         l.created_at AS "createdAt",
         COALESCE(NULLIF(l.location_label, ''), NULLIF(u.location_label, '')) AS "locationLabel",
         COALESCE(l.location_lat, u.location_lat) AS "locationLat",

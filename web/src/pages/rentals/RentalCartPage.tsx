@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { fetchPayUStatus, startPayUCheckout } from "../../api/payments";
-import { bookPublicRental, fetchMyRentalBookings, startBookingPayment, type CustomerRentalBooking } from "../../api/rentals";
+import { fetchPayUStatus } from "../../api/payments";
+import { fetchMyRentalBookings, reserveCartCheckout, startBookingPayment, type CustomerRentalBooking } from "../../api/rentals";
 import { useAuth } from "../../auth/AuthContext";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
 import {
@@ -15,7 +15,6 @@ import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
 
 const TIMES = ["6:00 AM", "7:00 AM", "8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM"];
-const PAYU_DRAFT = "cropvibe.payu.rental.v1";
 
 const PAYMENT_METHODS = [
   { id: "upi", title: "UPI", subtitle: "Google Pay, PhonePe, Paytm, BHIM", popular: true, marks: ["Paytm", "GPay", "PhonePe", "BHIM"] },
@@ -95,36 +94,21 @@ export function RentalCartPage() {
       try {
         const result = await fetchPayUStatus(token, txnid);
         if (!active) return;
+        if (result.payment.status === "refund_required" || status === "refund_initiated") {
+          setError("Payment arrived after your reservation expired and the slot was taken. A refund has been initiated.");
+          return;
+        }
         if (result.payment.status !== "success") {
-          setError("PayU did not complete the payment. Your cart is still here.");
+          setError("PayU did not complete the payment. Any temporary slot reservation has been released.");
           return;
         }
-        const raw = sessionStorage.getItem(PAYU_DRAFT);
-        const draft = raw ? (JSON.parse(raw) as { txnid?: string; booked?: boolean; date?: string; time?: string; place?: string; lines?: WebRentalCartLine[]; paymentMethod?: string }) : null;
-        if (!draft || draft.txnid !== txnid || draft.booked || !draft.lines?.length) {
-          setDone("Payment received. Open Rentals to see the booking.");
-          return;
-        }
-        const methodName = PAYMENT_METHODS.find((item) => item.id === draft.paymentMethod)?.title || draft.paymentMethod || "PayU";
-        for (const line of draft.lines) {
-          const title = line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title;
-          await bookPublicRental(token, {
-            listingId: line.listingId,
-            title,
-            category: line.category,
-            location: draft.place || "",
-            date: draft.date || "",
-            note: `Time ${draft.time || ""}. PayU ${methodName}. Txn ${txnid}`
-          });
-        }
-        sessionStorage.setItem(PAYU_DRAFT, JSON.stringify({ ...draft, booked: true }));
         clearWebRentalCart();
         if (active) {
           setLines([]);
-          setDone(`Payment received. Booking created for ${draft.date}.`);
+          setDone("Payment verified server-side. Your booking is confirmed—open Rentals to view your Booking ID.");
         }
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "The payment could not be confirmed.");
+        if (active) setError(err instanceof Error ? err.message : "The payment status could not be checked.");
       }
     })();
     return () => {
@@ -180,11 +164,12 @@ export function RentalCartPage() {
       return;
     }
     if (!lines.length || busy) return;
-    if (!date) {
+    const needsFallbackDateTime = lines.some((line) => !line.date || !(line.startTime || line.startMinutes != null));
+    if (needsFallbackDateTime && !date) {
       setError("Select a date.");
       return;
     }
-    if (!time) {
+    if (needsFallbackDateTime && !time) {
       setError("Select a time.");
       return;
     }
@@ -208,22 +193,31 @@ export function RentalCartPage() {
     setBusy(true);
     setError("");
     try {
-      const started = await startPayUCheckout(token, {
-        amount: subtotal,
-        productinfo: lines.map((line) => line.title).join(", "),
-        firstname: user?.fullName?.trim() || "Customer",
-        email,
-        phone: user?.phone || "",
+      const reserved = await reserveCartCheckout(token, {
+        items: lines.map((line) => ({
+          listingId: line.listingId,
+          date: line.date || date,
+          startTime: line.startTime || time,
+          endTime: line.endTime,
+          startMinutes: line.startMinutes,
+          endMinutes: line.endMinutes
+        })),
+        location: place.trim(),
         method: paymentMethod,
-        returnUrl: `${window.location.origin}/rentals/cart`
+        returnUrl: `${window.location.origin}/rentals`,
+        email,
+        firstname: user?.fullName?.trim() || "Customer",
+        phone: user?.phone || ""
       });
-      sessionStorage.setItem(
-        PAYU_DRAFT,
-        JSON.stringify({ txnid: started.txnid, date, time, place: place.trim(), lines, paymentMethod, booked: false })
-      );
-      window.location.assign(started.startUrl);
+      if (!reserved.payment?.startUrl) {
+        setError("Slots were reserved, but PayU checkout could not start. Open My Bookings to pay.");
+        return;
+      }
+      clearWebRentalCart();
+      setLines([]);
+      window.location.assign(reserved.payment.startUrl);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The booking was not saved.");
+      setError(err instanceof Error ? err.message : "Could not reserve slots for checkout.");
     } finally {
       setBusy(false);
     }
@@ -250,16 +244,25 @@ export function RentalCartPage() {
       {isBookingPayment && !bookingLoading && !bookingPayment && !done ? <p className="cart-page__empty">Booking not found. Return to Rentals and try again.</p> : null}
       {!isBookingPayment && lines.length === 0 && !done ? <p className="cart-page__empty">Your cart is empty.</p> : null}
 
-      {!isBookingPayment ? lines.map((line) => (
-        <article key={line.listingId} className="cart-page__item">
+      {!isBookingPayment ? lines.map((line) => {
+        const key = line.lineId || line.listingId;
+        return (
+        <article key={key} className="cart-page__item">
           <div>
             <strong>{line.title}</strong>
+            {line.date ? (
+              <small style={{ display: "block", color: "#aab5ab", marginTop: 4 }}>
+                {line.date}
+                {line.startTime ? ` · ${line.startTime}${line.endTime ? ` – ${line.endTime}` : ""}` : ""}
+                {line.durationHours ? ` (${line.durationHours} ${line.durationHours === 1 ? "hr" : "hrs"})` : ""}
+              </small>
+            ) : null}
             <em>{rupee(line.unitPrice * line.quantity)}</em>
             <div className="cart-page__qty">
               <button
                 type="button"
                 aria-label={`Decrease ${line.title}`}
-                onClick={() => setLines(setWebRentalCartQuantity(line.listingId, line.quantity - 1))}
+                onClick={() => setLines(setWebRentalCartQuantity(key, line.quantity - 1))}
               >
                 −
               </button>
@@ -267,7 +270,7 @@ export function RentalCartPage() {
               <button
                 type="button"
                 aria-label={`Increase ${line.title}`}
-                onClick={() => setLines(setWebRentalCartQuantity(line.listingId, line.quantity + 1))}
+                onClick={() => setLines(setWebRentalCartQuantity(key, line.quantity + 1))}
               >
                 +
               </button>
@@ -277,13 +280,13 @@ export function RentalCartPage() {
           <button
             type="button"
             className="cart-page__round"
-            onClick={() => setLines(removeWebRentalCartLine(line.listingId))}
+            onClick={() => setLines(removeWebRentalCartLine(key))}
             aria-label={`Remove ${line.title}`}
           >
             Remove
           </button>
         </article>
-      )) : bookingPayment ? (
+      );}) : bookingPayment ? (
         <article className="cart-page__booking-summary">
           <div className="cart-page__booking-summary-head">
             <span className="cart-page__booking-icon" aria-hidden>✓</span>
@@ -449,8 +452,8 @@ export function RentalCartPage() {
           </section>
 
           <p className="cart-page__disclaimer">
-            <strong>*Disclaimer</strong>
-            Once you click the "proceed to checkout" button, you can not change date, time & location.
+            <strong>*Slot Reservation</strong>
+            Items in your cart are not reserved yet. Clicking Proceed to Checkout revalidates availability and temporarily reserves all selected slots together for 15 minutes.
           </p>
           {error ? <p className="rentals-error">{error}</p> : null}
 
@@ -460,7 +463,7 @@ export function RentalCartPage() {
               <b>{rupee(subtotal)}</b>
             </p>
             <button type="button" onClick={() => void createBooking()} disabled={busy}>
-              {busy ? "Opening PayU…" : "Pay & create booking"}
+              {busy ? "Reserving & Opening PayU…" : "Proceed to Checkout"}
             </button>
           </footer>
         </>

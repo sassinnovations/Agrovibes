@@ -137,6 +137,7 @@ export async function submitProviderListing(
 
 export type ProviderBooking = {
   id: number;
+  bookingCode?: string | null;
   listingId?: string | null;
   title: string;
   category: string;
@@ -172,6 +173,61 @@ export async function deleteProviderListing(token: string, listingId: number) {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/listings/${listingId}`, token, {
     method: "DELETE"
   })) as { deleted: boolean; id: number };
+}
+
+export type ProviderAvailabilityRule = {
+  id?: number;
+  weekday: number;
+  startTime: string;
+  endTime: string;
+  startMinutes?: number;
+  endMinutes?: number;
+  slotDurationMinutes: number;
+  enabled: boolean;
+};
+
+export type ProviderBlackout = {
+  id?: number;
+  startDate: string;
+  endDate: string;
+  startTime?: string | null;
+  endTime?: string | null;
+  reason: string;
+};
+
+export type ProviderListingAvailability = {
+  listingId: number;
+  bookingMode: "instant" | "request";
+  hasCustomRules?: boolean;
+  weeklyRules: ProviderAvailabilityRule[];
+  blackouts: ProviderBlackout[];
+};
+
+export async function fetchProviderListingAvailability(token: string, listingId: number) {
+  return (await fetchWithAuth(
+    `${API_BASE_URL}/v1/provider/listings/${listingId}/availability`,
+    token
+  )) as { availability: ProviderListingAvailability };
+}
+
+export async function saveProviderListingAvailability(
+  token: string,
+  listingId: number,
+  payload: {
+    bookingMode: "instant" | "request";
+    weeklyRules: ProviderAvailabilityRule[];
+    blackouts: ProviderBlackout[];
+  }
+) {
+  return (await fetchWithAuth(
+    `${API_BASE_URL}/v1/provider/listings/${listingId}/availability`,
+    token,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }
+  )) as { availability: ProviderListingAvailability };
 }
 
 export async function decideProviderBooking(token: string, bookingId: number, status: "approved" | "rejected") {
