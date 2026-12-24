@@ -1,5 +1,5 @@
 const express = require("express");
-const { query } = require("../db");
+const { pool, query } = require("../db");
 const {
   isRedisConfigured,
   cachePing,
@@ -73,14 +73,22 @@ const {
   assertPayuSecrets
 } = require("../payuCheckout");
 const {
+  getReservationMinutes,
   ensureRentalBookingsSchema,
   expireStaleBookings,
+  getListingAvailability,
+  saveListingAvailability,
   getAvailableSlots,
+  reserveCartCheckout,
   createHeldBooking,
   decideHeldBooking,
   getPayableBooking,
   attachPayuTxn,
+  attachPayuTxnToGroup,
   confirmBookingFromPayment,
+  confirmCheckoutFromPayment,
+  releaseFailedPayment,
+  cancelBooking,
   findBookingByPayuTxn,
   bookingSelectColumns
 } = require("../rentalBookingEngine");
@@ -10883,6 +10891,7 @@ async function ensurePayuCheckoutTable() {
   );
   await query(`ALTER TABLE payu_checkouts ADD COLUMN IF NOT EXISTS return_url TEXT NOT NULL DEFAULT ''`);
   await query(`ALTER TABLE payu_checkouts ADD COLUMN IF NOT EXISTS booking_id INT`);
+  await query(`ALTER TABLE payu_checkouts ADD COLUMN IF NOT EXISTS checkout_group_id TEXT NOT NULL DEFAULT ''`);
   payuCheckoutTableReady = true;
 }
 
@@ -11143,72 +11152,140 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
   }
 });
 
-router.post("/v1/payments/payu/callback", async (req, res) => {
-  try {
-    const config = payuConfig();
-    const body = req.body || {};
-    const txnid = cleanText(body.txnid, 40);
-    await ensurePayuCheckoutTable();
-    const found = await query(`SELECT * FROM payu_checkouts WHERE txnid = $1 LIMIT 1`, [txnid]);
-    const row = found.rows[0];
-    const returnUrl = String(row?.return_url || payuReturnUrl("")).replace(/\/$/, "");
-    const received = String(body.hash || "");
-    const paid =
-      String(body.status || "").toLowerCase() === "success" &&
-      responseHashMatches(received, {
-        salt: config.salt,
-        saltV2: config.saltV2,
-        status: String(body.status || ""),
-        key: config.key,
-        txnid,
-        amount: String(body.amount || row?.amount || ""),
-        productinfo: String(body.productinfo || row?.productinfo || ""),
-        firstname: String(body.firstname || row?.firstname || ""),
-        email: String(body.email || row?.email || ""),
-        additionalCharges: body.additionalCharges
-      });
+async function processPayuPaymentEvent(body) {
+  const config = payuConfig();
+  const txnid = cleanText(body.txnid, 40);
+  await ensurePayuCheckoutTable();
+  const found = await query(`SELECT * FROM payu_checkouts WHERE txnid = $1 LIMIT 1`, [txnid]);
+  const row = found.rows[0];
+  const returnUrl = String(row?.return_url || payuReturnUrl("")).replace(/\/$/, "");
+  const received = String(body.hash || "");
+  const paid =
+    String(body.status || "").toLowerCase() === "success" &&
+    responseHashMatches(received, {
+      salt: config.salt,
+      saltV2: config.saltV2,
+      status: String(body.status || ""),
+      key: config.key,
+      txnid,
+      amount: String(body.amount || row?.amount || ""),
+      productinfo: String(body.productinfo || row?.productinfo || ""),
+      firstname: String(body.firstname || row?.firstname || ""),
+      email: String(body.email || row?.email || ""),
+      additionalCharges: body.additionalCharges
+    });
+  const mihpayid = cleanText(body.mihpayid, 40);
+  await ensureProviderListingsTable();
+  await ensureRentalBookingsSchema(query, ensureLearnUsersTable);
+
+  const bookingId = Number(row?.booking_id) || 0;
+  const checkoutGroupId = String(row?.checkout_group_id || "").trim();
+  let confirmedBookings = [];
+  let refundRequiredBookings = [];
+
+  if (paid) {
+    const result = await confirmCheckoutFromPayment(pool, {
+      bookingId,
+      checkoutGroupId,
+      txnid,
+      mihpayid
+    });
+    confirmedBookings = result.confirmed || [];
+    refundRequiredBookings = result.refundRequired || [];
+
+    const checkoutStatus =
+      refundRequiredBookings.length > 0 && confirmedBookings.length === 0
+        ? "refund_required"
+        : "success";
     if (row) {
-      await query(
-        `UPDATE payu_checkouts SET status = $2, mihpayid = $3 WHERE txnid = $1`,
-        [txnid, paid ? "success" : "failure", cleanText(body.mihpayid, 40)]
+      await query(`UPDATE payu_checkouts SET status = $2, mihpayid = $3 WHERE txnid = $1`, [
+        txnid,
+        checkoutStatus,
+        mihpayid
+      ]);
+    }
+
+    for (const confirmedBooking of confirmedBookings) {
+      const codeLabel = confirmedBooking.bookingCode ? ` (${confirmedBooking.bookingCode})` : "";
+      notifyRentalUser(
+        confirmedBooking.userId || row?.user_id,
+        "Booking confirmed",
+        `${confirmedBooking.title}${codeLabel} is confirmed for ${confirmedBooking.date}${confirmedBooking.time ? ` at ${confirmedBooking.time}` : ""}.`,
+        "rental_booking_confirmed",
+        { bookingId: confirmedBooking.id }
+      );
+      if (confirmedBooking.providerUserId) {
+        notifyRentalUser(
+          confirmedBooking.providerUserId,
+          "Booking confirmed",
+          `${confirmedBooking.title}${codeLabel} is paid and confirmed for ${confirmedBooking.date}${confirmedBooking.time ? ` at ${confirmedBooking.time}` : ""}.`,
+          "rental_booking_confirmed",
+          { bookingId: confirmedBooking.id }
+        );
+      }
+    }
+
+    for (const refundBooking of refundRequiredBookings) {
+      notifyRentalUser(
+        refundBooking.userId || row?.user_id,
+        "Refund initiated",
+        `Payment for ${refundBooking.title} arrived after the reservation expired and the slot was taken. A refund has been initiated for Txn ${txnid}.`,
+        "rental_booking_refund_initiated",
+        { bookingId: refundBooking.id }
       );
     }
-    let confirmedBooking = null;
-    if (paid) {
-      await ensureRentalBookingsSchema(query, ensureLearnUsersTable);
-      const bookingId = Number(row?.booking_id) || 0;
-      if (bookingId > 0) {
-        confirmedBooking = await confirmBookingFromPayment(query, { bookingId, txnid });
-      } else {
-        const linked = await findBookingByPayuTxn(query, txnid);
-        if (linked?.id) {
-          confirmedBooking = await confirmBookingFromPayment(query, { bookingId: linked.id, txnid });
-        }
-      }
-      if (confirmedBooking) {
-        notifyRentalUser(
-          confirmedBooking.userId || row?.user_id,
-          "Booking confirmed",
-          `${confirmedBooking.title} is confirmed for ${confirmedBooking.date}${confirmedBooking.time ? ` at ${confirmedBooking.time}` : ""}.`,
-          "rental_booking_confirmed"
-        );
-        if (confirmedBooking.providerUserId) {
-          notifyRentalUser(
-            confirmedBooking.providerUserId,
-            "Booking confirmed",
-            `${confirmedBooking.title} is paid and confirmed.`,
-            "rental_booking_confirmed"
-          );
-        }
-      }
+  } else {
+    if (row) {
+      await query(`UPDATE payu_checkouts SET status = 'failure', mihpayid = $2 WHERE txnid = $1`, [txnid, mihpayid]);
     }
-    const target = new URL(returnUrl.includes("/rentals") ? returnUrl : `${returnUrl.replace(/\/$/, "")}/rentals`);
-    target.searchParams.set("payu", paid ? "success" : "failure");
-    target.searchParams.set("txnid", txnid);
-    if (confirmedBooking?.id) target.searchParams.set("bookingId", String(confirmedBooking.id));
+    // Release temporary reservations immediately after payment attempt resolves as failed.
+    await releaseFailedPayment(query, { bookingId, checkoutGroupId, txnid });
+  }
+
+  return {
+    txnid,
+    paid,
+    returnUrl,
+    confirmedBookings,
+    refundRequiredBookings
+  };
+}
+
+router.post("/v1/payments/payu/callback", async (req, res) => {
+  try {
+    const result = await processPayuPaymentEvent(req.body || {});
+    const target = new URL(
+      result.returnUrl.includes("/rentals") ? result.returnUrl : `${result.returnUrl.replace(/\/$/, "")}/rentals`
+    );
+    const statusParam =
+      result.refundRequiredBookings.length > 0 && result.confirmedBookings.length === 0
+        ? "refund_initiated"
+        : result.paid
+          ? "success"
+          : "failure";
+    target.searchParams.set("payu", statusParam);
+    target.searchParams.set("txnid", result.txnid);
+    if (result.confirmedBookings[0]?.id) {
+      target.searchParams.set("bookingId", String(result.confirmedBookings[0].id));
+    }
     res.redirect(302, target.toString());
   } catch {
     res.status(500).send("PayU could not return to Cropvibe.");
+  }
+});
+
+router.post("/v1/payments/payu/webhook", async (req, res) => {
+  try {
+    const result = await processPayuPaymentEvent(req.body || {});
+    res.json({
+      ok: true,
+      txnid: result.txnid,
+      paid: result.paid,
+      confirmedCount: result.confirmedBookings.length,
+      refundRequiredCount: result.refundRequiredBookings.length
+    });
+  } catch (error) {
+    res.status(500).json({ ok: false, message: error?.message || "Webhook processing failed" });
   }
 });
 
@@ -12276,6 +12353,7 @@ async function ensureProviderListingsTable() {
   await query(`ALTER TABLE provider_listings ADD COLUMN IF NOT EXISTS location_lat DOUBLE PRECISION`);
   await query(`ALTER TABLE provider_listings ADD COLUMN IF NOT EXISTS location_lng DOUBLE PRECISION`);
   await query(`ALTER TABLE provider_listings ADD COLUMN IF NOT EXISTS radius_km NUMERIC`);
+  await query(`ALTER TABLE provider_listings ADD COLUMN IF NOT EXISTS booking_mode TEXT NOT NULL DEFAULT 'instant'`);
 }
 
 function listingCoord(value, max) {
@@ -12577,6 +12655,51 @@ async function ensureRentalBookingsTable() {
   await ensureRentalBookingsSchema(query, ensureLearnUsersTable);
 }
 
+router.get("/v1/provider/listings/:id/availability", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const listingId = Number(req.params.id);
+    if (!Number.isFinite(userId) || userId <= 0 || !Number.isFinite(listingId) || listingId <= 0) {
+      res.status(400).json({ message: "Invalid listing" });
+      return;
+    }
+    await ensureProviderListingsTable();
+    await ensureRentalBookingsTable();
+    const owner = await query(`SELECT id FROM provider_listings WHERE id = $1 AND user_id = $2 LIMIT 1`, [listingId, userId]);
+    if (!owner.rows[0]) {
+      res.status(404).json({ message: "Listing not found" });
+      return;
+    }
+    const availability = await getListingAvailability(query, listingId);
+    res.json({ availability });
+  } catch (error) {
+    res.status(error.status || 500).json({ message: error.message || "Could not load availability" });
+  }
+});
+
+router.put("/v1/provider/listings/:id/availability", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const listingId = Number(req.params.id);
+    if (!Number.isFinite(userId) || userId <= 0 || !Number.isFinite(listingId) || listingId <= 0) {
+      res.status(400).json({ message: "Invalid listing" });
+      return;
+    }
+    await ensureProviderListingsTable();
+    await ensureRentalBookingsTable();
+    const availability = await saveListingAvailability(query, {
+      listingId,
+      providerUserId: userId,
+      bookingMode: req.body?.bookingMode,
+      weeklyRules: req.body?.weeklyRules,
+      blackouts: req.body?.blackouts
+    });
+    res.json({ availability });
+  } catch (error) {
+    res.status(error.status || 500).json({ message: error.message || "Could not save availability" });
+  }
+});
+
 router.get("/v1/rentals/listings/:listingId/slots", authRequired, async (req, res) => {
   try {
     const listingId = String(req.params.listingId || "").trim();
@@ -12585,11 +12708,153 @@ router.get("/v1/rentals/listings/:listingId/slots", authRequired, async (req, re
       res.status(400).json({ message: "Choose a listing and date." });
       return;
     }
+    await ensureProviderListingsTable();
     await ensureRentalBookingsTable();
     const slots = await getAvailableSlots(query, listingId, date);
-    res.json({ date, slots });
+    const listingRes = await query(
+      `SELECT daily_rate AS "dailyRate", rate_unit AS "rateUnit", COALESCE(booking_mode, 'instant') AS "bookingMode" FROM provider_listings WHERE id::text = $1 LIMIT 1`,
+      [listingId]
+    );
+    const meta = listingRes.rows[0] || {};
+    res.json({
+      date,
+      slots,
+      bookingMode: meta.bookingMode || "instant",
+      dailyRate: meta.dailyRate ?? null,
+      rateUnit: meta.rateUnit ?? null,
+      reservationMinutes: getReservationMinutes()
+    });
   } catch (error) {
     res.status(500).json({ message: "Could not load time slots", error: error?.message || String(error) });
+  }
+});
+
+router.post("/v1/rentals/checkout/reserve", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    if (!Number.isFinite(userId) || userId <= 0) {
+      res.status(401).json({ message: "Invalid auth session" });
+      return;
+    }
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const location = String(req.body?.location || "").trim().slice(0, 80);
+    const note = String(req.body?.note || "").trim().slice(0, 500);
+    const methodRaw = String(req.body?.method || "").trim().toLowerCase();
+    const method = methodRaw ? payuMethod(methodRaw) : null;
+    if (methodRaw && !method) {
+      res.status(400).json({ message: "Choose UPI, card, net banking, or wallet." });
+      return;
+    }
+
+    await ensureProviderListingsTable();
+    await ensureRentalBookingsTable();
+
+    // Validate PayU configuration & email BEFORE reserving slots if immediate payment is requested.
+    let payuEmail = "";
+    let payuFirstname = "Customer";
+    let payuPhone = "";
+    let config = null;
+    if (method) {
+      config = payuConfig();
+      const secretErr = assertPayuSecrets(config);
+      if (secretErr) {
+        res.status(503).json({ message: secretErr });
+        return;
+      }
+      const profile = await query(`SELECT full_name, email, phone FROM learn_users WHERE id = $1 LIMIT 1`, [userId]);
+      payuEmail = cleanText(req.body?.email || profile.rows[0]?.email, 80);
+      payuFirstname = cleanText(req.body?.firstname || profile.rows[0]?.full_name, 60) || "Customer";
+      payuPhone = String(req.body?.phone || profile.rows[0]?.phone || "").replace(/\D/g, "").slice(-10);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payuEmail)) {
+        res.status(400).json({ message: "Enter a valid email for PayU, such as name@gmail.com." });
+        return;
+      }
+    }
+
+    const reserved = await reserveCartCheckout(pool, { userId, items, location, note });
+
+    let payment = null;
+    if (method && config) {
+      const amount = formatPayuAmount(reserved.totalAmount);
+      const productinfo = cleanText(
+        reserved.bookings.map((b) => b.title).join(", "),
+        100
+      ) || "Cropvibe rental";
+      const txnid = `cv${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`.slice(0, 25);
+      const startToken = crypto.randomBytes(24).toString("hex");
+      const returnUrl = payuReturnUrl(
+        req.body?.returnUrl || `${String(process.env.WEB_APP_URL || "").replace(/\/$/, "")}/rentals`
+      );
+      await ensurePayuCheckoutTable();
+      await query(
+        `
+        INSERT INTO payu_checkouts (
+          txnid, user_id, amount, productinfo, firstname, email, phone, method, start_token, status, booking_id, checkout_group_id
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'created', $10, $11)
+        `,
+        [
+          txnid,
+          userId,
+          amount,
+          productinfo,
+          payuFirstname,
+          payuEmail,
+          payuPhone,
+          methodRaw,
+          startToken,
+          reserved.bookings.length === 1 ? reserved.bookings[0].id : null,
+          reserved.checkoutGroupId
+        ]
+      );
+      await query(`UPDATE payu_checkouts SET return_url = $2 WHERE txnid = $1`, [txnid, returnUrl]);
+      await attachPayuTxnToGroup(query, reserved.checkoutGroupId, txnid);
+      payment = {
+        txnid,
+        mode: config.live ? "live" : "test",
+        startUrl: `${publicApiBase(req)}/api/v1/payments/payu/start/${startToken}`,
+        amount
+      };
+    }
+
+    res.status(201).json({
+      checkoutGroupId: reserved.checkoutGroupId,
+      bookings: reserved.bookings,
+      totalAmount: reserved.totalAmount,
+      reservationExpiresAt: reserved.reservationExpiresAt,
+      reservationMinutes: reserved.reservationMinutes,
+      payment
+    });
+  } catch (error) {
+    res.status(error.status || 500).json({
+      message: error.message || "Could not reserve slots for checkout",
+      conflicts: error.conflicts || undefined
+    });
+  }
+});
+
+router.post("/v1/rentals/bookings/:id/cancel", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const bookingId = Number(req.params.id);
+    if (!Number.isFinite(userId) || userId <= 0 || !Number.isFinite(bookingId) || bookingId <= 0) {
+      res.status(400).json({ message: "Invalid booking" });
+      return;
+    }
+    await ensureRentalBookingsTable();
+    const cancelled = await cancelBooking(query, { bookingId, userId });
+    res.json({ booking: cancelled });
+    if (cancelled.providerUserId) {
+      notifyRentalUser(
+        cancelled.providerUserId,
+        "Booking cancelled",
+        `${cancelled.title} for ${cancelled.date}${cancelled.time ? ` (${cancelled.time})` : ""} was cancelled by the customer.`,
+        "rental_booking_cancelled",
+        { bookingId: cancelled.id }
+      );
+    }
+  } catch (error) {
+    res.status(error.status || 500).json({ message: error.message || "Could not cancel booking" });
   }
 });
 
@@ -12782,6 +13047,7 @@ router.get("/v1/provider/bookings", authRequired, async (req, res) => {
       FROM (
         SELECT DISTINCT ON (b.id)
           b.id,
+          b.booking_code AS "bookingCode",
           b.listing_id AS "listingId",
           b.title,
           b.category,
@@ -12893,7 +13159,11 @@ router.get("/v1/admin/bookings", authRequired, requireRole("admin"), async (req,
       const s = String(status || "pending").toLowerCase();
       if (s === "confirmed" || s === "approved") return "Confirmed";
       if (s === "rejected") return "Rejected";
+      if (s === "reserved") return "Temporarily reserved";
       if (s === "payment_pending") return "Payment pending";
+      if (s === "payment_failed") return "Payment failed";
+      if (s === "cancelled") return "Cancelled";
+      if (s === "refund_required") return "Refund initiated";
       if (s === "held") return "Awaiting provider";
       if (s === "expired") return "Expired";
       return "Pending";

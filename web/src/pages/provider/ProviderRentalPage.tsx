@@ -6,8 +6,12 @@ import {
   deleteProviderListing,
   fetchProviderBookings,
   fetchProviderKycStatus,
+  fetchProviderListingAvailability,
   fetchProviderListings,
+  saveProviderListingAvailability,
   updateProviderListing,
+  type ProviderAvailabilityRule,
+  type ProviderBlackout,
   type ProviderBooking,
   type ProviderListing
 } from "../../api/providerKyc";
@@ -37,11 +41,17 @@ function isConfirmed(status: string) {
   return status === "confirmed" || status === "approved";
 }
 
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
 function statusLabel(status: string) {
+  if (status === "reserved") return "Temporarily reserved";
   if (status === "held" || status === "pending") return "Awaiting your decision";
   if (status === "payment_pending") return "Waiting for customer payment";
   if (isConfirmed(status)) return "Confirmed and paid";
   if (status === "rejected" || status === "declined") return "Declined";
+  if (status === "payment_failed") return "Payment failed";
+  if (status === "cancelled") return "Cancelled";
+  if (status === "refund_required") return "Refund initiated";
   if (status === "expired") return "Expired";
   return status ? status.charAt(0).toUpperCase() + status.slice(1) : "Pending";
 }
@@ -75,6 +85,16 @@ export function ProviderRentalPage() {
   const [editTitle, setEditTitle] = useState("");
   const [editRate, setEditRate] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [availListing, setAvailListing] = useState<ProviderListing | null>(null);
+  const [availLoading, setAvailLoading] = useState(false);
+  const [availSaving, setAvailSaving] = useState(false);
+  const [availNotice, setAvailNotice] = useState("");
+  const [availMode, setAvailMode] = useState<"instant" | "request">("instant");
+  const [availRules, setAvailRules] = useState<ProviderAvailabilityRule[]>([]);
+  const [availBlackouts, setAvailBlackouts] = useState<ProviderBlackout[]>([]);
+  const [newBlackoutStart, setNewBlackoutStart] = useState("");
+  const [newBlackoutEnd, setNewBlackoutEnd] = useState("");
+  const [newBlackoutReason, setNewBlackoutReason] = useState("");
   const pageRef = useRef<HTMLElement>(null);
 
   const load = async () => {
@@ -124,6 +144,84 @@ export function ProviderRentalPage() {
       setError(err instanceof Error ? err.message : "Could not save the listing.");
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const openAvailability = async (listing: ProviderListing) => {
+    if (!token) return;
+    setAvailListing(listing);
+    setAvailLoading(true);
+    setAvailNotice("");
+    setError("");
+    try {
+      const { availability } = await fetchProviderListingAvailability(token, listing.id);
+      setAvailMode(availability.bookingMode === "request" ? "request" : "instant");
+      setAvailRules(availability.weeklyRules || []);
+      setAvailBlackouts(availability.blackouts || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load availability.");
+    } finally {
+      setAvailLoading(false);
+    }
+  };
+
+  const toggleWeekday = (weekday: number) => {
+    setAvailRules((prev) => {
+      const hasDay = prev.some((r) => r.weekday === weekday);
+      if (!hasDay) {
+        return [...prev, { weekday, startTime: "06:00", endTime: "18:00", slotDurationMinutes: 60, enabled: true }];
+      }
+      const anyEnabled = prev.some((r) => r.weekday === weekday && r.enabled);
+      return prev.map((r) => (r.weekday === weekday ? { ...r, enabled: !anyEnabled } : r));
+    });
+  };
+
+  const addTimeWindow = (weekday: number) => {
+    setAvailRules((prev) => [
+      ...prev,
+      { weekday, startTime: "14:00", endTime: "18:00", slotDurationMinutes: 60, enabled: true }
+    ]);
+  };
+
+  const updateRule = (index: number, patch: Partial<ProviderAvailabilityRule>) => {
+    setAvailRules((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  };
+
+  const removeRule = (index: number) => {
+    setAvailRules((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const addBlackout = () => {
+    if (!newBlackoutStart) return;
+    const endDate = newBlackoutEnd && newBlackoutEnd >= newBlackoutStart ? newBlackoutEnd : newBlackoutStart;
+    setAvailBlackouts((prev) => [
+      ...prev,
+      { startDate: newBlackoutStart, endDate, reason: newBlackoutReason.trim() || "Maintenance" }
+    ]);
+    setNewBlackoutStart("");
+    setNewBlackoutEnd("");
+    setNewBlackoutReason("");
+  };
+
+  const saveAvailability = async () => {
+    if (!token || !availListing) return;
+    setAvailSaving(true);
+    setAvailNotice("");
+    setError("");
+    try {
+      const { availability } = await saveProviderListingAvailability(token, availListing.id, {
+        bookingMode: availMode,
+        weeklyRules: availRules,
+        blackouts: availBlackouts
+      });
+      setAvailMode(availability.bookingMode);
+      setAvailRules(availability.weeklyRules);
+      setAvailBlackouts(availability.blackouts);
+      setAvailNotice("Availability saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save availability.");
+    } finally {
+      setAvailSaving(false);
     }
   };
 
@@ -252,6 +350,7 @@ export function ProviderRentalPage() {
                       <span>{row.category} · {row.channel}</span>
                       <strong className="provider-inventory-card__rate">{amount > 0 ? `${money(amount)}${row.rateUnit ? ` / ${row.rateUnit}` : ""}` : "Rate not set"}</strong>
                       <div className="provider-card__actions">
+                        <button type="button" disabled={busyId === row.id} onClick={() => void openAvailability(row)}>Availability</button>
                         <button type="button" disabled={busyId === row.id} onClick={() => { setEditingId(row.id); setEditTitle(row.title); setEditRate(row.dailyRate == null ? "" : String(row.dailyRate)); }}>Edit listing</button>
                         <button type="button" className="provider-btn--danger" disabled={busyId === row.id} onClick={() => void removeListing(row.id)}>{busyId === row.id ? "Working…" : "Delete"}</button>
                       </div>
@@ -287,7 +386,7 @@ export function ProviderRentalPage() {
                 const awaiting = isAwaiting(bookingStatus);
                 return (
                   <article key={row.id} data-booking-id={row.id} className="provider-card provider-booking-card">
-                    <div className="provider-booking-card__head"><div><span className="provider-booking-card__eyebrow">Booking request #{row.id}</span><strong>{row.title}</strong></div><em className={`provider-status-chip is-${bookingStatus}`}>{statusLabel(bookingStatus)}</em></div>
+                    <div className="provider-booking-card__head"><div><span className="provider-booking-card__eyebrow">Booking {row.bookingCode || `#${row.id}`}</span><strong>{row.title}</strong></div><em className={`provider-status-chip is-${bookingStatus}`}>{statusLabel(bookingStatus)}</em></div>
                     <div className="provider-booking-card__details">
                       <span><b>Customer</b>{row.customerName || "Customer"}{row.customerPhone ? ` · ${row.customerPhone}` : ""}</span>
                       <span><b>Date &amp; time</b>{row.date || "Date not set"}{row.time ? ` · ${row.time}` : ""}</span>
@@ -346,6 +445,108 @@ export function ProviderRentalPage() {
             </>
           )}
         </>
+      ) : null}
+      {availListing ? (
+        <div className="provider-avail-modal" role="dialog" aria-modal="true" aria-label="Availability setup">
+          <div className="provider-avail-modal__panel">
+            <header className="provider-avail-modal__head">
+              <div>
+                <strong>Availability setup</strong>
+                <small>{availListing.title}</small>
+              </div>
+              <button type="button" className="provider-btn--ghost" onClick={() => setAvailListing(null)}>Close</button>
+            </header>
+            {availLoading ? <p className="provider-note">Loading availability…</p> : (
+              <>
+                <div className="provider-avail-section">
+                  <h3>Booking mode</h3>
+                  <div className="provider-avail-modes">
+                    <button type="button" className={availMode === "instant" ? "is-active" : ""} onClick={() => setAvailMode("instant")}>
+                      <strong>Instant Booking</strong>
+                      <small>Farmer pays &amp; confirms automatically</small>
+                    </button>
+                    <button type="button" className={availMode === "request" ? "is-active" : ""} onClick={() => setAvailMode("request")}>
+                      <strong>Request Booking</strong>
+                      <small>You approve before farmer pays</small>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="provider-avail-section">
+                  <h3>Recurring weekly availability</h3>
+                  <div className="provider-avail-days">
+                    {WEEKDAYS.map((dayLabel, dayIdx) => {
+                      const dayRules = availRules
+                        .map((rule, index) => ({ rule, index }))
+                        .filter((item) => item.rule.weekday === dayIdx);
+                      const enabled = dayRules.some((item) => item.rule.enabled);
+                      return (
+                        <div key={dayLabel} className={`provider-avail-day${enabled ? " is-enabled" : ""}`}>
+                          <div className="provider-avail-day__head">
+                            <label>
+                              <input type="checkbox" checked={enabled} onChange={() => toggleWeekday(dayIdx)} />
+                              <strong>{dayLabel}</strong>
+                            </label>
+                            {enabled ? (
+                              <button type="button" className="provider-avail-add" onClick={() => addTimeWindow(dayIdx)}>+ Slot window</button>
+                            ) : <small>Unavailable</small>}
+                          </div>
+                          {enabled ? (
+                            <div className="provider-avail-windows">
+                              {dayRules.filter((item) => item.rule.enabled).map(({ rule, index }) => (
+                                <div key={index} className="provider-avail-window">
+                                  <input type="time" value={rule.startTime} onChange={(e) => updateRule(index, { startTime: e.target.value })} />
+                                  <span>to</span>
+                                  <input type="time" value={rule.endTime} onChange={(e) => updateRule(index, { endTime: e.target.value })} />
+                                  <select value={rule.slotDurationMinutes} onChange={(e) => updateRule(index, { slotDurationMinutes: Number(e.target.value) })}>
+                                    <option value={30}>30 min slots</option>
+                                    <option value={60}>60 min slots</option>
+                                    <option value={120}>2 hr slots</option>
+                                  </select>
+                                  {dayRules.filter((item) => item.rule.enabled).length > 1 ? (
+                                    <button type="button" className="provider-btn--danger" onClick={() => removeRule(index)}>×</button>
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="provider-avail-section">
+                  <h3>Blocked dates &amp; maintenance periods</h3>
+                  <div className="provider-avail-blackout-form">
+                    <input type="date" value={newBlackoutStart} onChange={(e) => setNewBlackoutStart(e.target.value)} aria-label="Start date" />
+                    <input type="date" value={newBlackoutEnd} min={newBlackoutStart} onChange={(e) => setNewBlackoutEnd(e.target.value)} aria-label="End date" />
+                    <input type="text" value={newBlackoutReason} onChange={(e) => setNewBlackoutReason(e.target.value)} placeholder="Reason (e.g. Maintenance)" />
+                    <button type="button" onClick={addBlackout} disabled={!newBlackoutStart}>Block</button>
+                  </div>
+                  {availBlackouts.length > 0 ? (
+                    <ul className="provider-avail-blackouts">
+                      {availBlackouts.map((b, idx) => (
+                        <li key={`${b.startDate}-${b.endDate}-${idx}`}>
+                          <span><strong>{b.startDate}{b.endDate && b.endDate !== b.startDate ? ` → ${b.endDate}` : ""}</strong> · {b.reason || "Blocked"}</span>
+                          <button type="button" className="provider-btn--danger" onClick={() => setAvailBlackouts((prev) => prev.filter((_, i) => i !== idx))}>Remove</button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="provider-note">No blocked dates or maintenance periods set.</p>}
+                </div>
+
+                {availNotice ? <p className="provider-note">{availNotice}</p> : null}
+                <div className="provider-card__actions">
+                  <button type="button" className="provider-btn--ghost" onClick={() => setAvailListing(null)}>Close</button>
+                  <button type="button" disabled={availSaving} onClick={() => void saveAvailability()}>
+                    {availSaving ? "Saving…" : "Save availability"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       ) : null}
     </section>
   );

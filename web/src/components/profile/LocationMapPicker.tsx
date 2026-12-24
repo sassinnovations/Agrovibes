@@ -40,7 +40,7 @@ async function nominatimSearch(query: string) {
   return { lat, lng, label: rows[0]?.display_name?.trim() || q };
 }
 
-async function nominatimReverse(lat: number, lng: number) {
+export async function reverseGeocodeLocation(lat: number, lng: number) {
   try {
     const response = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}`
@@ -96,7 +96,7 @@ export function LocationMapPicker({ open, apiKey, label, lat, lng, onClose, onSe
             const frame = mapEl.current?.querySelector("iframe");
             if (frame) frame.src = googleEmbedSrc(nextLat, nextLng, 16);
             void (async () => {
-              const formatted = nextLabel || (await nominatimReverse(nextLat, nextLng));
+              const formatted = nextLabel || (await reverseGeocodeLocation(nextLat, nextLng));
               if (cancelled) return;
               setPicked({ label: formatted, lat: nextLat, lng: nextLng });
               if (searchEl.current) searchEl.current.value = formatted;

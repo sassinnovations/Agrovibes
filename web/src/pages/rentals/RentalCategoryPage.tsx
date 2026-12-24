@@ -106,6 +106,7 @@ export function RentalCategoryPage() {
   const [bookDate, setBookDate] = useState(todayIso());
   const [dateEntry, setDateEntry] = useState(formatDateForEntry(todayIso()));
   const [bookTime, setBookTime] = useState("");
+  const [bookEndTime, setBookEndTime] = useState("");
   const [slots, setSlots] = useState<RentalSlot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [clock, setClock] = useState(Date.now());
@@ -203,7 +204,83 @@ export function RentalCategoryPage() {
     setBookDate(todayIso());
     setDateEntry(formatDateForEntry(todayIso()));
     setBookTime("");
+    setBookEndTime("");
     setBookRow(row);
+  };
+
+  const selectedRange = useMemo(() => {
+    if (!bookTime || !slots.length) return null;
+    const startIdx = slots.findIndex((s) => s.time === bookTime);
+    if (startIdx < 0) return null;
+    const startSlot = slots[startIdx];
+    const endIdx = bookEndTime
+      ? slots.findIndex((s) => (s.endTime || s.time) === bookEndTime && (s.startMinutes ?? 0) >= (startSlot.startMinutes ?? 0))
+      : startIdx;
+    const resolvedEndIdx = endIdx >= startIdx ? endIdx : startIdx;
+    const endSlot = slots[resolvedEndIdx];
+    const startMin = startSlot.startMinutes ?? 360;
+    const endMin = endSlot.endMinutes ?? startMin + 60;
+    const durationHours = Math.max(0.5, Number(((endMin - startMin) / 60).toFixed(2)));
+    const baseRate = Number(String(bookRow?.dailyRate ?? "").replace(/[^0-9.]/g, "")) || 0;
+    const unit = String(bookRow?.rateUnit || "").toLowerCase();
+    const isHourly = unit.includes("hour") || unit === "hr" || unit === "hrs";
+    const price = isHourly ? Math.max(1, Math.round(baseRate * durationHours)) : Math.round(baseRate);
+    return {
+      startTime: startSlot.startTime || startSlot.time,
+      endTime: endSlot.endTime || endSlot.time,
+      startMinutes: startMin,
+      endMinutes: endMin,
+      durationHours,
+      price
+    };
+  }, [bookEndTime, bookRow?.dailyRate, bookRow?.rateUnit, bookTime, slots]);
+
+  const endOptions = useMemo(() => {
+    if (!bookTime || !slots.length) return [];
+    const startIdx = slots.findIndex((s) => s.time === bookTime);
+    if (startIdx < 0) return [];
+    const contiguous: RentalSlot[] = [];
+    for (let i = startIdx; i < slots.length; i += 1) {
+      const slot = slots[i];
+      if (!slot.available || isSlotPast(bookDate, slot.time, clock)) break;
+      if (i > startIdx) {
+        const prevEnd = slots[i - 1].endMinutes;
+        if (prevEnd != null && slot.startMinutes != null && slot.startMinutes !== prevEnd) break;
+      }
+      contiguous.push(slot);
+    }
+    return contiguous;
+  }, [bookDate, bookTime, clock, slots]);
+
+  const addSelectedToCart = () => {
+    if (!bookRow || !selectedRange) return;
+    if (isDatePast(bookDate)) {
+      setError("Past dates cannot be booked. Choose today or a future date.");
+      return;
+    }
+    if (isSlotPast(bookDate, selectedRange.startTime)) {
+      setError("That time has already passed. Choose a later available time.");
+      return;
+    }
+    addWebRentalCart({
+      listingId: String(bookRow.id),
+      title: bookRow.title,
+      category: bookRow.category,
+      unitPrice: selectedRange.price,
+      rateUnit: bookRow.rateUnit || undefined,
+      quantity: 1,
+      imageUrl: bookRow.imageUrl || undefined,
+      date: bookDate,
+      startTime: selectedRange.startTime,
+      endTime: selectedRange.endTime,
+      startMinutes: selectedRange.startMinutes,
+      endMinutes: selectedRange.endMinutes,
+      durationHours: selectedRange.durationHours,
+      bookingMode: String(bookRow.bookingMode || "instant").toLowerCase() === "request" ? "request" : "instant"
+    });
+    setNotice(`${bookRow.title} (${bookDate}, ${selectedRange.startTime} – ${selectedRange.endTime}) added to cart. Slots are reserved at checkout.`);
+    setBookRow(null);
+    navigate(`/rentals/cart${search}`);
   };
 
   const submitBookNow = async () => {
@@ -233,10 +310,12 @@ export function RentalCategoryPage() {
       await bookPublicRental(token, {
         listingId: String(bookRow.id),
         date: bookDate,
-        time: bookTime,
+        time: selectedRange ? selectedRange.startTime : bookTime,
+        startTime: selectedRange?.startTime,
+        endTime: selectedRange?.endTime,
         location: location === "Add location" ? "" : location
       });
-      setNotice(`${bookRow.title} requested for ${bookDate} at ${bookTime}. The provider will approve or reject.`);
+      setNotice(`${bookRow.title} requested for ${bookDate} (${selectedRange ? `${selectedRange.startTime} – ${selectedRange.endTime}` : bookTime}). The provider will approve or reject.`);
       setBookRow(null);
       navigate("/rentals");
     } catch (err) {
@@ -244,19 +323,6 @@ export function RentalCategoryPage() {
     } finally {
       setBusyId(null);
     }
-  };
-
-  const addToCart = (row: PublicRentalListing) => {
-    const amount = Number(String(row.dailyRate ?? "").replace(/[^0-9.]/g, ""));
-    addWebRentalCart({
-      listingId: String(row.id),
-      title: row.title,
-      category: row.category,
-      unitPrice: Number.isFinite(amount) && amount > 0 ? amount : 0,
-      quantity: 1,
-      imageUrl: row.imageUrl || undefined
-    });
-    navigate(`/rentals/cart${search}`);
   };
 
   return (
@@ -328,11 +394,8 @@ export function RentalCategoryPage() {
               <p className="rentals-note">This is your listing. You can book other providers only.</p>
             ) : (
               <div className="rentals-card__row">
-                <button type="button" onClick={() => addToCart(row)}>
-                  Add to Cart
-                </button>
                 <button type="button" disabled={busyId === row.id} onClick={() => openBookNow(row)}>
-                  Book Now
+                  Select Date &amp; Add to Cart
                 </button>
               </div>
             )}
@@ -401,11 +464,11 @@ export function RentalCategoryPage() {
               </div>
             </label>
             <div className="rentals-book-sheet__slots">
-              <span>Available times</span>
+              <span>Select start time</span>
               {slotsLoading ? <p className="rentals-note">Loading slots…</p> : null}
               {isDatePast(bookDate) ? <p className="rentals-note">This date has passed. Select today or a future date to see bookable times.</p> : null}
               {!bookDate && dateEntry ? <p className="rentals-note">Enter a valid date as DD-MM-YYYY to view available times.</p> : null}
-              {!slotsLoading && bookDate && slots.length === 0 ? <p className="rentals-note">No slots for this date.</p> : null}
+              {!slotsLoading && bookDate && slots.length === 0 ? <p className="rentals-note">No slots available for this date.</p> : null}
               <div className="rentals-book-sheet__slot-grid">
                 {slots.map((slot) => (
                   <button
@@ -413,21 +476,51 @@ export function RentalCategoryPage() {
                     type="button"
                     className={`${bookTime === slot.time ? "is-selected" : ""}${isSlotPast(bookDate, slot.time, clock) ? " is-past" : ""}`}
                     disabled={!bookDate || !slot.available || isDatePast(bookDate) || isSlotPast(bookDate, slot.time, clock)}
-                    onClick={() => setBookTime(slot.time)}
+                    onClick={() => {
+                      setBookTime(slot.time);
+                      setBookEndTime(slot.endTime || slot.time);
+                    }}
                   >
                     {slot.time}
                   </button>
                 ))}
               </div>
             </div>
-            <p className="rentals-note">Submitting holds this slot and notifies the provider. Payment is only after they approve (30 minutes).</p>
+            {endOptions.length > 0 ? (
+              <label className="rentals-book-sheet__field">
+                <span>End time</span>
+                <select value={bookEndTime} onChange={(e) => setBookEndTime(e.target.value)}>
+                  {endOptions.map((slot) => (
+                    <option key={slot.endTime || slot.time} value={slot.endTime || slot.time}>
+                      {slot.endTime || slot.time}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {selectedRange ? (
+              <p className="rentals-note">
+                <strong>{selectedRange.startTime} – {selectedRange.endTime}</strong> ({selectedRange.durationHours} {selectedRange.durationHours === 1 ? "hr" : "hrs"}) · Estimated price: <strong>₹{selectedRange.price.toLocaleString("en-IN")}</strong>
+              </p>
+            ) : null}
+            <p className="rentals-note">
+              {String(bookRow.bookingMode || "instant").toLowerCase() === "request"
+                ? "This listing uses Request Booking. Submitting holds the slot until the provider approves."
+                : "Adding to cart does not reserve the slot yet. All cart slots are temporarily reserved together when you proceed to checkout."}
+            </p>
             <div className="rentals-card__row">
               <button type="button" onClick={() => setBookRow(null)}>
                 Cancel
               </button>
-              <button type="button" disabled={busyId === bookRow.id || !bookTime} onClick={() => void submitBookNow()}>
-                {busyId === bookRow.id ? "Submitting…" : "Submit booking request"}
-              </button>
+              {String(bookRow.bookingMode || "instant").toLowerCase() === "request" ? (
+                <button type="button" disabled={busyId === bookRow.id || !selectedRange} onClick={() => void submitBookNow()}>
+                  {busyId === bookRow.id ? "Submitting…" : "Submit booking request"}
+                </button>
+              ) : (
+                <button type="button" disabled={!selectedRange} onClick={addSelectedToCart}>
+                  Add to Cart
+                </button>
+              )}
             </div>
           </div>
         </div>
