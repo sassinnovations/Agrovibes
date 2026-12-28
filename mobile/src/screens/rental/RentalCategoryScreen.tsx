@@ -143,6 +143,8 @@ export function RentalCategoryScreen() {
   const [slotsMode, setSlotsMode] = useState<"instant" | "request">("instant");
   const [slotsReservationMin, setSlotsReservationMin] = useState(15);
   const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotsError, setSlotsError] = useState("");
+  const [slotsRetryNonce, setSlotsRetryNonce] = useState(0);
   const [bookBusy, setBookBusy] = useState(false);
   const [bookError, setBookError] = useState("");
   const [bookNotice, setBookNotice] = useState("");
@@ -157,10 +159,12 @@ export function RentalCategoryScreen() {
   useEffect(() => {
     if (!token || !bookRow || bookDate.length < 4) {
       setSlots([]);
+      setSlotsError("");
       return;
     }
     let active = true;
     setSlotsLoading(true);
+    setSlotsError("");
     void fetchRentalSlots(token, bookRow.id, bookDate)
       .then((data) => {
         if (!active) return;
@@ -180,8 +184,11 @@ export function RentalCategoryScreen() {
           return valid ? prev : "";
         });
       })
-      .catch(() => {
-        if (active) setSlots([]);
+      .catch((err) => {
+        if (active) {
+          setSlots([]);
+          setSlotsError(err instanceof Error ? err.message : "Could not load time slots.");
+        }
       })
       .finally(() => {
         if (active) setSlotsLoading(false);
@@ -189,7 +196,7 @@ export function RentalCategoryScreen() {
     return () => {
       active = false;
     };
-  }, [bookDate, bookRow, token]);
+  }, [bookDate, bookRow, slotsRetryNonce, token]);
 
   const effectiveBookMode: "instant" | "request" =
     slotsMode || (bookRow?.bookingMode === "request" ? "request" : "instant");
@@ -700,42 +707,54 @@ export function RentalCategoryScreen() {
                 </View>
               ) : bookDate < todayIso() ? (
                 <Text style={styles.slotHint}>This date has passed. Choose today or a future date.</Text>
+              ) : slotsError ? (
+                <View style={styles.slotErrorRow}>
+                  <Text style={styles.slotErrorText}>{slotsError}</Text>
+                  <Pressable style={styles.slotRetryBtn} onPress={() => setSlotsRetryNonce((n) => n + 1)}>
+                    <Text style={styles.slotRetryText}>Retry</Text>
+                  </Pressable>
+                </View>
               ) : slots.length === 0 ? (
                 <Text style={styles.slotHint}>No slots available for this date.</Text>
               ) : (
-                <ScrollView style={styles.slotScroll} contentContainerStyle={styles.slotGrid} showsVerticalScrollIndicator={false}>
-                  {slots.map((slot) => {
-                    const past = isSlotPast(bookDate, slot.time, bookClock);
-                    const disabled = !slot.available || past;
-                    const chosen = bookTime === slot.time && !disabled;
-                    return (
-                      <Pressable
-                        key={slot.time}
-                        disabled={disabled}
-                        onPress={() => {
-                          setBookTime(slot.time);
-                          setBookEndTime(slot.endTime || slot.time);
-                          setBookError("");
-                        }}
-                        style={[
-                          styles.slotChip,
-                          chosen ? styles.slotChipOn : null,
-                          disabled ? styles.slotChipOff : null
-                        ]}
-                      >
-                        <Text
+                <>
+                  {slots.every((s) => !s.available || isSlotPast(bookDate, s.time, bookClock)) ? (
+                    <Text style={styles.slotHint}>All slots for this date have passed or been booked. Choose another date above.</Text>
+                  ) : null}
+                  <ScrollView style={styles.slotScroll} contentContainerStyle={styles.slotGrid} showsVerticalScrollIndicator={false}>
+                    {slots.map((slot) => {
+                      const past = isSlotPast(bookDate, slot.time, bookClock);
+                      const disabled = !slot.available || past;
+                      const chosen = bookTime === slot.time && !disabled;
+                      return (
+                        <Pressable
+                          key={slot.time}
+                          disabled={disabled}
+                          onPress={() => {
+                            setBookTime(slot.time);
+                            setBookEndTime(slot.endTime || slot.time);
+                            setBookError("");
+                          }}
                           style={[
-                            styles.slotChipText,
-                            chosen ? styles.slotChipTextOn : null,
-                            disabled ? styles.slotChipTextOff : null
+                            styles.slotChip,
+                            chosen ? styles.slotChipOn : null,
+                            disabled ? styles.slotChipOff : null
                           ]}
                         >
-                          {slot.time}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                          <Text
+                            style={[
+                              styles.slotChipText,
+                              chosen ? styles.slotChipTextOn : null,
+                              disabled ? styles.slotChipTextOff : null
+                            ]}
+                          >
+                            {slot.time}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </>
               )}
 
               {endOptions.length > 0 ? (
@@ -1262,6 +1281,16 @@ const styles = StyleSheet.create({
   slotLabel: { color: APP_TEXT, fontSize: 15, fontWeight: "800", marginBottom: 8 },
   slotLoadingRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10 },
   slotHint: { color: APP_TEXT_MUTED, fontSize: 13, marginBottom: 10 },
+  slotErrorRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10 },
+  slotErrorText: { flex: 1, color: "#fca5a5", fontSize: 13, fontWeight: "600" },
+  slotRetryBtn: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: APP_LIME,
+    paddingHorizontal: 12,
+    paddingVertical: 5
+  },
+  slotRetryText: { color: APP_LIME, fontSize: 12, fontWeight: "800" },
   slotScroll: { maxHeight: 170, marginBottom: 8 },
   slotGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   slotChip: {

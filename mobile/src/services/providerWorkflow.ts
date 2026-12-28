@@ -485,7 +485,7 @@ export async function submitListingForApproval(input: {
   };
   state = {
     ...state,
-    listings: [listing, ...state.listings]
+    listings: [listing, ...state.listings.filter((row) => row.id !== listingId)]
   };
   state = pushNotification(
     state,
@@ -497,7 +497,18 @@ export async function submitListingForApproval(input: {
   return listingId;
 }
 
-export async function uploadLocalListings(token?: string | null): Promise<ProviderListingRecord[]> {
+let uploadLocalInFlight: Promise<ProviderListingRecord[]> | null = null;
+
+export function uploadLocalListings(token?: string | null): Promise<ProviderListingRecord[]> {
+  if (uploadLocalInFlight) return uploadLocalInFlight;
+  const run = runUploadLocalListings(token).finally(() => {
+    if (uploadLocalInFlight === run) uploadLocalInFlight = null;
+  });
+  uploadLocalInFlight = run;
+  return run;
+}
+
+async function runUploadLocalListings(token?: string | null): Promise<ProviderListingRecord[]> {
   const state = await readState();
   if (!token) {
     return state.listings.map((row) =>

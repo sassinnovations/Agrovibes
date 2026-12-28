@@ -1002,15 +1002,15 @@ export async function fetchRentalListings(
   token?: string | null,
   near?: { lat?: number | null; lng?: number | null; radiusKm?: number | null; requireLocation?: boolean }
 ) {
-  const params = new URLSearchParams();
+  const queryParts: string[] = [];
   if (near?.lat != null && near?.lng != null && Number.isFinite(Number(near.lat)) && Number.isFinite(Number(near.lng))) {
-    params.set("lat", String(near.lat));
-    params.set("lng", String(near.lng));
-    params.set("radiusKm", String(near.radiusKm ?? 10));
+    queryParts.push(`lat=${encodeURIComponent(String(near.lat))}`);
+    queryParts.push(`lng=${encodeURIComponent(String(near.lng))}`);
+    queryParts.push(`radiusKm=${encodeURIComponent(String(near.radiusKm ?? 10))}`);
   } else if (near?.requireLocation) {
-    params.set("requireLocation", "1");
+    queryParts.push("requireLocation=1");
   }
-  const query = params.toString();
+  const query = queryParts.join("&");
   return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/listings${query ? `?${query}` : ""}`, token ?? null)) as {
     radiusKm?: number;
     locationRequired?: boolean;
@@ -1124,9 +1124,8 @@ export async function fetchMyRentalBookings(token: string) {
 }
 
 export async function fetchRentalSlots(token: string, listingId: string | number, date: string) {
-  const params = new URLSearchParams({ date });
   return (await fetchWithAuth(
-    `${API_BASE_URL}/v1/rentals/listings/${encodeURIComponent(String(listingId))}/slots?${params.toString()}`,
+    `${API_BASE_URL}/v1/rentals/listings/${encodeURIComponent(String(listingId))}/slots?date=${encodeURIComponent(date)}`,
     token
   )) as {
     date: string;

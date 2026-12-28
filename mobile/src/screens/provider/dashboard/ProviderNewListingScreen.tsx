@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Dimensions,
   Image,
@@ -1018,6 +1019,9 @@ export function ProviderNewListingScreen() {
   const [securityDeposit, setSecurityDeposit] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [whyOpen, setWhyOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [published, setPublished] = useState(false);
+  const publishingRef = useRef(false);
 
   const assets = assetsForChannel(channel);
   const selectedAssetMeta = useMemo(
@@ -1299,34 +1303,37 @@ export function ProviderNewListingScreen() {
   };
 
   const onPublish = async () => {
-    const registrationStatus = await syncProviderRegistrationFromApi(token).catch(() =>
-      getProviderRegistrationStatus()
-    );
-    if (registrationStatus !== "approved") {
-      Alert.alert(
-        "Registration pending",
-        "Admin must approve your provider registration before listings can be submitted."
-      );
-      return;
-    }
-    const locationLat = listingLat ?? Number(user?.locationLat);
-    const locationLng = listingLng ?? Number(user?.locationLng);
-    if (!Number.isFinite(locationLat) || !Number.isFinite(locationLng)) {
-      Alert.alert(
-        "Add the listing location",
-        "Choose the place on the map. Farmers only see this listing inside the 5 or 10 km distance around that pin."
-      );
-      return;
-    }
-    const radiusKm = Number(listingRadius) || 10;
-    const locationLabel = listingLabel.trim()
-      || (isLand ? [landTown, landDistrict].filter(Boolean).join(", ") : user?.locationLabel || "");
-    const listingTitle = equipmentName.trim() || selectedAssetMeta?.title || "Untitled listing";
-    const listingCategory = selectedAssetMeta?.title || (isService ? "Service" : "Rental");
-    const publishedRate = (dailyRate.trim() || (isMachinery ? priceHr.trim() : "")).replace(/,/g, "");
-    const publishedUnit = !dailyRate.trim() && isMachinery && priceHr.trim() ? "Hour" : rateUnit;
-    const hadLocalPhoto = Boolean(photos[0]?.uri);
+    if (publishingRef.current || published) return;
+    publishingRef.current = true;
+    setPublishing(true);
     try {
+      const registrationStatus = await syncProviderRegistrationFromApi(token).catch(() =>
+        getProviderRegistrationStatus()
+      );
+      if (registrationStatus !== "approved") {
+        Alert.alert(
+          "Registration pending",
+          "Admin must approve your provider registration before listings can be submitted."
+        );
+        return;
+      }
+      const locationLat = listingLat ?? Number(user?.locationLat);
+      const locationLng = listingLng ?? Number(user?.locationLng);
+      if (!Number.isFinite(locationLat) || !Number.isFinite(locationLng)) {
+        Alert.alert(
+          "Add the listing location",
+          "Choose the place on the map. Farmers only see this listing inside the 5 or 10 km distance around that pin."
+        );
+        return;
+      }
+      const radiusKm = Number(listingRadius) || 10;
+      const locationLabel = listingLabel.trim()
+        || (isLand ? [landTown, landDistrict].filter(Boolean).join(", ") : user?.locationLabel || "");
+      const listingTitle = equipmentName.trim() || selectedAssetMeta?.title || "Untitled listing";
+      const listingCategory = selectedAssetMeta?.title || (isService ? "Service" : "Rental");
+      const publishedRate = (dailyRate.trim() || (isMachinery ? priceHr.trim() : "")).replace(/,/g, "");
+      const publishedUnit = !dailyRate.trim() && isMachinery && priceHr.trim() ? "Hour" : rateUnit;
+      const hadLocalPhoto = Boolean(photos[0]?.uri);
       await submitListingForApproval({
         title: listingTitle,
         category: listingCategory,
@@ -1340,47 +1347,53 @@ export function ProviderNewListingScreen() {
         radiusKm,
         token
       });
+      setPublished(true);
+      const baseMessage = isSoilTesting
+        ? "Your soil testing service listing was sent to admin for approval."
+        : isFarmConsultancy
+          ? "Your farm consultancy listing was sent to admin for approval."
+          : isMechanic
+            ? "Your mechanic service listing was sent to admin for approval."
+            : isIrrigation
+              ? "Your irrigation service listing was sent to admin for approval."
+              : isDrone
+                ? "Your drone spray listing was sent to admin for approval."
+                : isCropInspection
+                  ? "Your crop inspection listing was sent to admin for approval."
+                  : isEquipmentRepair
+                    ? "Your equipment repair listing was sent to admin for approval."
+                    : isService
+                      ? "Your service listing was sent to admin for approval."
+                      : isWarehouse
+                        ? "Your warehouse listing was sent to admin for approval."
+                        : isLand
+                          ? "Your land listing was sent to admin for approval."
+                          : isDriver
+                            ? "Your driver listing was sent to admin for approval."
+                            : isLabor
+                              ? "Your labour listing was sent to admin for approval."
+                              : isMachinery
+                                ? "Your machinery listing was sent to admin for approval."
+                                : "Your farm equipment listing was sent to admin for approval.";
+      Alert.alert(
+        "Listing submitted",
+        hadLocalPhoto
+          ? `${baseMessage} If photo upload is not configured on the server, the listing may appear without the photo.`
+          : baseMessage,
+        [{ text: "OK", onPress: () => navigation.goBack() }]
+      );
+      if (Platform.OS === "web") {
+        navigation.goBack();
+      }
     } catch (error) {
       Alert.alert(
         "Could not submit listing",
         error instanceof Error ? error.message : "The listing was not sent to admin."
       );
-      return;
+    } finally {
+      publishingRef.current = false;
+      setPublishing(false);
     }
-    const baseMessage = isSoilTesting
-      ? "Your soil testing service listing was sent to admin for approval."
-      : isFarmConsultancy
-        ? "Your farm consultancy listing was sent to admin for approval."
-        : isMechanic
-          ? "Your mechanic service listing was sent to admin for approval."
-          : isIrrigation
-            ? "Your irrigation service listing was sent to admin for approval."
-            : isDrone
-              ? "Your drone spray listing was sent to admin for approval."
-              : isCropInspection
-                ? "Your crop inspection listing was sent to admin for approval."
-                : isEquipmentRepair
-                  ? "Your equipment repair listing was sent to admin for approval."
-                  : isService
-                    ? "Your service listing was sent to admin for approval."
-                    : isWarehouse
-                      ? "Your warehouse listing was sent to admin for approval."
-                      : isLand
-                        ? "Your land listing was sent to admin for approval."
-                        : isDriver
-                          ? "Your driver listing was sent to admin for approval."
-                          : isLabor
-                            ? "Your labour listing was sent to admin for approval."
-                            : isMachinery
-                              ? "Your machinery listing was sent to admin for approval."
-                              : "Your farm equipment listing was sent to admin for approval.";
-    Alert.alert(
-      "Listing submitted",
-      hadLocalPhoto
-        ? `${baseMessage} If photo upload is not configured on the server, the listing may appear without the photo.`
-        : baseMessage,
-      [{ text: "OK", onPress: () => navigation.goBack() }]
-    );
   };
 
   const headerTitle = step === 4 ? "Review & Publish" : "New Listing";
@@ -3936,11 +3949,23 @@ export function ProviderNewListingScreen() {
 
         {step === 4 ? (
           <View style={styles.footerRow}>
-            <Pressable style={styles.secondaryBtn} onPress={() => navigation.goBack()}>
+            <Pressable
+              style={styles.secondaryBtn}
+              onPress={() => navigation.goBack()}
+              disabled={publishing || published}
+            >
               <Text style={styles.secondaryBtnText}>Cancel</Text>
             </Pressable>
-            <Pressable style={styles.nextBtn} onPress={onPublish}>
-              <Text style={styles.nextBtnText}>Publish</Text>
+            <Pressable
+              style={[styles.nextBtn, (publishing || published) && styles.btnDisabled]}
+              onPress={onPublish}
+              disabled={publishing || published}
+            >
+              {publishing ? (
+                <ActivityIndicator size="small" color={APP_LIME} />
+              ) : (
+                <Text style={styles.nextBtnText}>{published ? "Submitted" : "Publish"}</Text>
+              )}
             </Pressable>
           </View>
         ) : null}

@@ -12442,6 +12442,25 @@ router.post("/v1/provider/listings", authRequired, async (req, res) => {
       return;
     }
     await ensureProviderListingsTable();
+    const recentDuplicate = await query(
+      `
+      SELECT id, title, category, channel, status, rc_number AS "rcNumber", image_url AS "imageUrl", daily_rate AS "dailyRate", rate_unit AS "rateUnit", created_at AS "createdAt"
+      FROM provider_listings
+      WHERE user_id = $1
+        AND lower(trim(title)) = lower(trim($2))
+        AND lower(trim(category)) = lower(trim($3))
+        AND channel = $4
+        AND COALESCE(daily_rate, -1) = COALESCE($5::numeric, -1)
+        AND created_at > NOW() - INTERVAL '30 seconds'
+      ORDER BY id DESC
+      LIMIT 1
+      `,
+      [userId, title, category, channel, dailyRate]
+    );
+    if (recentDuplicate.rows[0]) {
+      res.status(200).json({ listing: recentDuplicate.rows[0], deduplicated: true });
+      return;
+    }
     const inserted = await query(
       `
       INSERT INTO provider_listings (
