@@ -288,9 +288,16 @@ export function RentalCartScreen() {
           firstname: user?.fullName?.trim() || "Customer",
           phone: user?.phone || ""
         });
-        reservedBookingIdsRef.current = (reserved.bookings || []).map((b) => Number(b.id)).filter((id) => Number.isFinite(id));
+        const reservedList = reserved.bookings || [];
+        reservedBookingIdsRef.current = reservedList.map((b) => Number(b.id)).filter((id) => Number.isFinite(id));
         if (!reserved.payment?.startUrl || !reserved.payment?.txnid) {
           throw new Error("PayU checkout link could not be generated.");
+        }
+        await clearRentalCart();
+        setLines([]);
+        if (reservedList.length === 1 && reservedList[0]?.id) {
+          setBookingPayment(reservedList[0]);
+          navigation.setParams({ bookingId: reservedList[0].id });
         }
         setPayuTxn(reserved.payment.txnid);
         setPayuUrl(reserved.payment.startUrl);
