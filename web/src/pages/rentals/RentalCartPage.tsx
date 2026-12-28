@@ -31,6 +31,17 @@ function isEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
+function cartDateLabel(value: string) {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
+}
+
+function cartTimeLabel(minutes?: number) {
+  if (minutes == null || !Number.isFinite(minutes)) return "";
+  const hour = Math.floor(minutes / 60) % 24;
+  return `${hour % 12 || 12}:${String(minutes % 60).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
+
 export function RentalCartPage() {
   const { token, user } = useAuth();
   const [params] = useSearchParams();
@@ -61,6 +72,7 @@ export function RentalCartPage() {
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0), [lines]);
+  const needsFallbackDateTime = lines.some((line) => !line.date || !(line.startTime || line.startMinutes != null));
   const bookingAmount = Number(bookingPayment?.amount);
   const total = isBookingPayment ? (Number.isFinite(bookingAmount) ? bookingAmount : 0) : subtotal;
 
@@ -164,7 +176,6 @@ export function RentalCartPage() {
       return;
     }
     if (!lines.length || busy) return;
-    const needsFallbackDateTime = lines.some((line) => !line.date || !(line.startTime || line.startMinutes != null));
     if (needsFallbackDateTime && !date) {
       setError("Select a date.");
       return;
@@ -251,11 +262,10 @@ export function RentalCartPage() {
           <div>
             <strong>{line.title}</strong>
             {line.date ? (
-              <small style={{ display: "block", color: "#aab5ab", marginTop: 4 }}>
-                {line.date}
-                {line.startTime ? ` · ${line.startTime}${line.endTime ? ` – ${line.endTime}` : ""}` : ""}
-                {line.durationHours ? ` (${line.durationHours} ${line.durationHours === 1 ? "hr" : "hrs"})` : ""}
-              </small>
+              <div className="cart-page__selected-slot">
+                <span><small>Selected date</small><b>{cartDateLabel(line.date)}</b></span>
+                <span><small>Selected time</small><b>{line.startTime || cartTimeLabel(line.startMinutes) || "Not set"}{(line.endTime || line.endMinutes != null) ? ` – ${line.endTime || cartTimeLabel(line.endMinutes)}` : ""}</b></span>
+              </div>
             ) : null}
             <em>{rupee(line.unitPrice * line.quantity)}</em>
             <div className="cart-page__qty">
@@ -336,7 +346,7 @@ export function RentalCartPage() {
         </>
       ) : lines.length > 0 ? (
         <>
-          <div className="cart-page__split">
+          {needsFallbackDateTime ? <div className="cart-page__split">
             <label>
               <svg viewBox="0 0 24 24" aria-hidden>
                 <rect x="4" y="5" width="16" height="15" rx="2" />
@@ -364,7 +374,7 @@ export function RentalCartPage() {
                 </select>
               </span>
             </label>
-          </div>
+          </div> : null}
 
           <button type="button" className="cart-page__location" onClick={() => setMapOpen(true)}>
             <svg viewBox="0 0 24 24" aria-hidden>

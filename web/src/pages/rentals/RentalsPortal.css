@@ -1408,3 +1408,35 @@
 .cart-page__footer button:disabled { opacity: .65; cursor: wait; }
 .cart-page__done { color: #a9e783; }
 .cart-page__empty { color: #aab5ab; }
+
+.cart-page__selected-slot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.cart-page__selected-slot span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 10px;
+  border: 1px solid #3a443b;
+  border-radius: 9px;
+  background: #252d26;
+}
+.cart-page__selected-slot small { color: #aab5ab; font-size: 11px; }
+.cart-page__selected-slot b { color: #f4f7f3; font-size: 13px; }
+.cart-page__split input,
+.cart-page__split select { color-scheme: dark; }
+.cart-page__split select option { background: #1b211c; color: #f4f7f3; }
+.rentals-book-sheet__field select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 8px;
+  background: #262626;
+  color: #f4f7f3;
+  color-scheme: dark;
+  font: inherit;
+}
+.rentals-book-sheet__field select option { background: #262626; color: #f4f7f3; }
