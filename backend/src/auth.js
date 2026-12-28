@@ -38,6 +38,11 @@ async function authRequired(req, res, next) {
   }
   try {
     req.user = jwt.verify(token, JWT_SECRET, { issuer: JWT_ISSUER });
+  } catch (e) {
+    res.status(401).json({ message: "Invalid auth token", code: "INVALID_AUTH_TOKEN", error: e.message });
+    return;
+  }
+  try {
     const sessionId = req.user?.sessionId;
     const userId = req.user?.userId;
     if (sessionId && userId) {
@@ -46,12 +51,13 @@ async function authRequired(req, res, next) {
         res.status(401).json({ message: "Session expired", code: "SESSION_REVOKED" });
         return;
       }
-      void touchSession(sessionId);
+      void touchSession(sessionId).catch(() => undefined);
     }
-    next();
   } catch (e) {
-    res.status(401).json({ message: "Invalid auth token", error: e.message });
+    res.status(503).json({ message: "Could not verify your session. Please try again.", error: e.message });
+    return;
   }
+  next();
 }
 
 function requireRole(roles) {

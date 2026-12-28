@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
-import { fetchMyAccount, warmUpServer } from "../services/api";
+import { fetchMyAccount, setInvalidAuthHandler, warmUpServer } from "../services/api";
 import { clearReelPreviewCache } from "../utils/reelPreviewThumb";
 import { upsertSavedLogin } from "../utils/savedLogins";
 
@@ -30,6 +30,7 @@ interface AuthState {
   token: string | null;
   user: AuthUser | null;
   loading: boolean;
+  sessionExpired: boolean;
   signIn: (payload: { token: string; user: AuthUser }) => Promise<void>;
   refreshToken: (token: string) => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -63,6 +64,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = React.useState<string | null>(null);
   const [user, setUser] = React.useState<AuthUser | null>(null);
   const [loading, setLoading] = React.useState(true);
+  const [sessionExpired, setSessionExpired] = React.useState(false);
 
   /** Keep latest token for stable callbacks (avoids recreating updateUser/refreshUser on every token change). */
   const tokenRef = React.useRef<string | null>(null);
@@ -107,6 +109,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = React.useCallback(async (payload: { token: string; user: AuthUser }) => {
     skipNextProfileRefreshRef.current = true;
+    setSessionExpired(false);
+    tokenRef.current = payload.token;
     setToken(payload.token);
     setUser(payload.user);
     await persistAuth(payload.token, payload.user);
@@ -114,6 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshToken = React.useCallback(async (nextToken: string) => {
+    tokenRef.current = nextToken;
     setToken(nextToken);
     setUser((prev) => {
       if (!prev) return prev;
@@ -124,10 +129,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = React.useCallback(async () => {
     clearReelPreviewCache();
+    tokenRef.current = null;
     setToken(null);
     setUser(null);
     await persistAuth(null, null);
   }, []);
+
+  React.useEffect(() => {
+    setInvalidAuthHandler((rejectedToken) => {
+      if (!rejectedToken || rejectedToken !== tokenRef.current) return;
+      setSessionExpired(true);
+      void signOut();
+    });
+    return () => setInvalidAuthHandler(null);
+  }, [signOut]);
 
   const updateUser = React.useCallback(async (patch: Partial<AuthUser>) => {
     setUser((prev) => {
@@ -177,13 +192,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       token,
       user,
       loading,
+      sessionExpired,
       signIn,
       refreshToken,
       refreshUser,
       signOut,
       updateUser
     }),
-    [token, user, loading, signIn, refreshToken, refreshUser, signOut, updateUser]
+    [token, user, loading, sessionExpired, signIn, refreshToken, refreshUser, signOut, updateUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,9 +1,11 @@
 import React from "react";
+import { Alert } from "react-native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { AppNavigator } from "./AppNavigator";
 import type { RootStackParamList } from "./rootStackTypes";
 import { socialDiscoveryTheme } from "../theme/socialDiscoveryTheme";
 import { useAuth } from "../auth/AuthContext";
+import { navigationRef } from "./navigationRef";
 
 export type { MainTabParamList, RootStackParamList } from "./rootStackTypes";
 
@@ -35,8 +37,14 @@ const slideBottomTransparent = {
  * Onboarding + settings screens load on first navigation — big cold-start win for logged-in users.
  */
 export function RootNavigator() {
-  const { token, user } = useAuth();
+  const { token, user, sessionExpired } = useAuth();
   const hasSession = Boolean(token || user);
+
+  React.useEffect(() => {
+    if (!sessionExpired || !navigationRef.isReady()) return;
+    navigationRef.reset({ index: 0, routes: [{ name: "AuthChoice", params: { initialMode: "login" } }] });
+    Alert.alert("Session expired", "Please sign in again to continue.");
+  }, [sessionExpired]);
 
   return (
     <Stack.Navigator

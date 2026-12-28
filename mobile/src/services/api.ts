@@ -1543,11 +1543,31 @@ export async function resetPasswordWithOtp(payload: { phone: string; code: strin
   return (await parseJsonOrThrow(response)) as { success: boolean };
 }
 
+let invalidAuthHandler: ((token: string) => void) | null = null;
+
+export function setInvalidAuthHandler(handler: ((token: string) => void) | null) {
+  invalidAuthHandler = handler;
+}
+
+function isRejectedSession(error: any) {
+  if (error?.status !== 401) return false;
+  const payload = error.payload || {};
+  if (payload.code === "INVALID_AUTH_TOKEN" || payload.code === "SESSION_REVOKED") return true;
+  if (payload.message !== "Invalid auth token") return false;
+  // Older API builds also used this message for database failures; only JWT errors end the session.
+  return /jwt|signature|token|issuer|audience|subject|malformed/i.test(String(payload.error || ""));
+}
+
 export async function fetchWithAuth(url: string, token: string | null, init: RequestInit = {}) {
   const headers: any = { ...(init.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetchWithRetry(url, { ...init, headers });
-  return await parseJsonOrThrow(response);
+  try {
+    return await parseJsonOrThrow(response);
+  } catch (error) {
+    if (token && isRejectedSession(error)) invalidAuthHandler?.(token);
+    throw error;
+  }
 }
 
 export type PresenceEntry = {
