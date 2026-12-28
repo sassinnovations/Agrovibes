@@ -21,6 +21,7 @@ import type { ProviderTabParamList } from "../../../navigation/ProviderAppNaviga
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../../theme/appColors";
 import { useAuth } from "../../../auth/AuthContext";
 import { fetchProviderBookings, decideProviderBooking, deleteProviderListing, updateProviderListing } from "../../../services/api";
+import { ProviderAvailabilityModal } from "./ProviderAvailabilityModal";
 import {
   getProviderBookings,
   getProviderListings,
@@ -84,10 +85,13 @@ type Listing = {
   pricing: string[];
   dailyRate?: number;
   rateUnit?: string;
+  bookingMode?: "instant" | "request";
 };
 
 type Booking = {
   id: string;
+  bookingCode?: string;
+  bookingMode?: "instant" | "request";
   title: string;
   category: string;
   location: string;
@@ -208,11 +212,13 @@ function inventoryTypeIcon(listingType: string): keyof typeof Ionicons.glyphMap 
 function InventoryListingCard({
   listing,
   onDelete,
-  onSave
+  onSave,
+  onManageAvailability
 }: {
   listing: Listing;
   onDelete: (id: string) => Promise<void>;
   onSave: (id: string, title: string, dailyRate: string) => Promise<void>;
+  onManageAvailability?: (listing: Listing) => void;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -277,12 +283,23 @@ function InventoryListingCard({
           </View>
 
           <Text style={styles.invCardSub} numberOfLines={1}>
-            {listing.category} · {channelLabel}
+            {listing.category} · {/^\d+$/.test(listing.id) ? (listing.bookingMode === "instant" ? "Instant Booking" : "Approval") : channelLabel}
           </Text>
 
           <View style={styles.invRowBottom}>
             <Text style={styles.invPriceText}>{rateText}</Text>
             <View style={styles.invActionIcons}>
+              {/^\d+$/.test(listing.id) && onManageAvailability ? (
+                <Pressable
+                  style={styles.invAvailChip}
+                  onPress={() => onManageAvailability(listing)}
+                  hitSlop={6}
+                  accessibilityLabel={`Manage availability for ${listing.title}`}
+                >
+                  <Ionicons name="calendar-outline" size={13} color={APP_TEXT} />
+                  <Text style={styles.invAvailChipText}>Slots</Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 style={styles.invSmallBtn}
                 onPress={() => setDetailsOpen((v) => !v)}
@@ -531,7 +548,13 @@ function BookingCard({
 
         {expanded ? (
           <View style={styles.bExpandedBox}>
-            <CustomerDetailRow label="Booking ID" value={`#${booking.id}`} />
+            <CustomerDetailRow label="Booking ID" value={booking.bookingCode || `#${booking.id}`} />
+            {booking.bookingMode ? (
+              <CustomerDetailRow
+                label="Flow"
+                value={booking.bookingMode === "instant" ? "Instant Booking" : "Provider Approval"}
+              />
+            ) : null}
             {booking.duration ? <CustomerDetailRow label="Duration" value={booking.duration} /> : null}
             <CustomerDetailRow label="Requested" value={formatRequestedLabel(booking.requestedOn)} />
             <CustomerDetailRow label="Service Type" value={booking.bookingType} />
@@ -634,8 +657,11 @@ function listingTypeFor(category: string, title = "") {
 
 function normalizeBookingStatus(status?: string): { status: BookingStatusCategory; detail: string } {
   const value = String(status || "pending").trim().toLowerCase();
+  if (value === "reserved") {
+    return { status: "Confirmed", detail: "Slot reserved · Awaiting instant payment" };
+  }
   if (value === "payment_pending" || value === "payment pending") {
-    return { status: "Confirmed", detail: "Approved · Awaiting payment" };
+    return { status: "Confirmed", detail: "Approved · Awaiting payment (30 min)" };
   }
   if (value === "approved" || value === "confirmed") {
     return { status: "Confirmed", detail: "Confirmed & scheduled" };
@@ -645,6 +671,12 @@ function normalizeBookingStatus(status?: string): { status: BookingStatusCategor
   }
   if (value === "expired") {
     return { status: "Cancelled", detail: "Hold / payment window expired" };
+  }
+  if (value === "payment_failed") {
+    return { status: "Cancelled", detail: "Payment failed · Slot released" };
+  }
+  if (value === "refund_required") {
+    return { status: "Cancelled", detail: "Refund initiated · Hold expired" };
   }
   if (value === "rejected" || value === "declined" || value === "cancelled") {
     return { status: "Cancelled", detail: "Declined / cancelled" };
@@ -675,7 +707,8 @@ function toInventoryListing(row: ProviderListingRecord): Listing {
     conditions: [],
     pricing: [moneyLabel(row.dailyRate, row.rateUnit), `Status: ${status}`],
     dailyRate: row.dailyRate,
-    rateUnit: row.rateUnit
+    rateUnit: row.rateUnit,
+    bookingMode: row.bookingMode === "instant" ? "instant" : "request"
   };
 }
 
@@ -683,12 +716,14 @@ function InventoryTab({
   listings,
   onDelete,
   onSave,
-  onAddAsset
+  onAddAsset,
+  onManageAvailability
 }: {
   listings: Listing[];
   onDelete: (id: string) => Promise<void>;
   onSave: (id: string, title: string, dailyRate: string) => Promise<void>;
   onAddAsset: () => void;
+  onManageAvailability: (listing: Listing) => void;
 }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"All" | "Available" | "Pending">("All");
@@ -824,7 +859,13 @@ function InventoryTab({
         </View>
       ) : (
         visibleListings.map((listing) => (
-          <InventoryListingCard key={listing.id} listing={listing} onDelete={onDelete} onSave={onSave} />
+          <InventoryListingCard
+            key={listing.id}
+            listing={listing}
+            onDelete={onDelete}
+            onSave={onSave}
+            onManageAvailability={onManageAvailability}
+          />
         ))
       )}
     </ScrollView>
@@ -1166,6 +1207,7 @@ export function ProviderRentalScreen() {
   const [inventory, setInventory] = useState<Listing[]>([]);
   const [liveBookings, setLiveBookings] = useState<Booking[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [availabilityListing, setAvailabilityListing] = useState<Listing | null>(null);
 
   useEffect(() => {
     const params = route.params;
@@ -1225,8 +1267,12 @@ export function ProviderRentalScreen() {
         seen.add(key);
         const amount = Number(String(booking.amount ?? "").replace(/[^0-9.]/g, ""));
         const normalized = normalizeBookingStatus(booking.status);
+        const [slotStart = "", slotEnd = ""] = String(booking.time || "").split(/\s*[-–]\s*/);
+        const durationHrs = Number(booking.durationHours);
         merged.push({
           id: key,
+          bookingCode: booking.bookingCode || "",
+          bookingMode: booking.bookingMode === "instant" ? "instant" : booking.bookingMode === "request" ? "request" : undefined,
           title: booking.title,
           category: booking.category || "Booking",
           location: booking.location,
@@ -1237,9 +1283,9 @@ export function ProviderRentalScreen() {
           customerName: booking.customerName || "Customer",
           customerPhone: booking.customerPhone || "",
           bookingDate: booking.date || "",
-          startTime: "",
-          endTime: "",
-          duration: "",
+          startTime: slotStart.trim(),
+          endTime: slotEnd.trim(),
+          duration: Number.isFinite(durationHrs) && durationHrs > 0 ? `${durationHrs} hr${durationHrs === 1 ? "" : "s"}` : "",
           pickupLocation: booking.location || "",
           requestedOn: booking.createdAt || "",
           notes: booking.note || "",
@@ -1358,6 +1404,7 @@ export function ProviderRentalScreen() {
           onDelete={deleteListing}
           onSave={saveListing}
           onAddAsset={() => navigation.navigate("ProviderNewListing")}
+          onManageAvailability={(listing) => setAvailabilityListing(listing)}
         />
       ) : null}
       {activeTab === "bookings" ? (
@@ -1374,6 +1421,16 @@ export function ProviderRentalScreen() {
         <PaymentsTab bookings={liveBookings} onOpenPayouts={() => navigation.navigate("ProviderPayouts")} />
       ) : null}
       {activeTab === "reports" ? <ReportsTab listings={inventory} bookings={liveBookings} /> : null}
+      <ProviderAvailabilityModal
+        listing={availabilityListing}
+        token={token}
+        onClose={() => setAvailabilityListing(null)}
+        onSaved={(listingId, mode) =>
+          setInventory((prev) =>
+            prev.map((item) => (item.id === listingId ? { ...item, bookingMode: mode } : item))
+          )
+        }
+      />
     </View>
   );
 }
@@ -1968,6 +2025,22 @@ const styles = StyleSheet.create({
     borderColor: HAIRLINE,
     alignItems: "center",
     justifyContent: "center"
+  },
+  invAvailChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 5
+  },
+  invAvailChipText: {
+    color: APP_TEXT,
+    fontSize: 11,
+    fontWeight: "700"
   },
   invEditChip: {
     flexDirection: "row",

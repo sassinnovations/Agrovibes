@@ -85,7 +85,7 @@ export function formatFilterChipLabel(
     if (value.length === 2) return `${value[0]}, ${value[1]}`;
     return `${value.length} selected`;
   }
-  return value;
+  return value || filterLabel;
 }
 
 export function isOptionSelected(

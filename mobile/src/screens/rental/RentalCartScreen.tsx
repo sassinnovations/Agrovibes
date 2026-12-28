@@ -14,6 +14,7 @@ import {
   fetchMyRentalBookings,
   fetchPayUStatus,
   fetchRentalListings,
+  reserveCartCheckout,
   startBookingPayment,
   startPayUCheckout,
   type CustomerRentalBooking
@@ -25,12 +26,13 @@ import { saveCustomerRentalBooking, uploadCustomerBookings } from "./customerRen
 import { BookingDateField } from "./BookingDateField";
 import { portalCategoryForListing } from "./rentalCategories";
 import { catalogItemById, RENTAL_CATALOG_SUBS } from "./rentalCatalog";
-import { isoToDisplayDate, minutesLeft } from "./rentalBookingTime";
+import { displayDateToIso, isoToDisplayDate, minutesLeft } from "./rentalBookingTime";
 import {
   clearRentalCart,
   getRentalCart,
   rememberRentalCartImages,
   removeRentalCartLine,
+  rentalCartLineKey,
   updateRentalCartQuantity,
   type RentalCartLine
 } from "./rentalCart";
@@ -49,8 +51,19 @@ function rupee(n: number) {
   return "\u20B9" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function lineKey(line: RentalCartLine) {
-  return `${line.listingId}|${line.option}`;
+function formatLineSlot(line: RentalCartLine): string {
+  const parts: string[] = [];
+  if (line.date) parts.push(isoToDisplayDate(line.date));
+  if (line.startTime) {
+    parts.push(line.endTime ? `${line.startTime} - ${line.endTime}` : line.startTime);
+  }
+  if (line.durationHours) {
+    const hrs = Number(line.durationHours);
+    if (Number.isFinite(hrs) && hrs > 0) {
+      parts.push(hrs === 1 ? "1 hr" : `${hrs} hrs`);
+    }
+  }
+  return parts.join(" · ");
 }
 
 function isEmail(value: string) {
@@ -85,9 +98,11 @@ export function RentalCartScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+  const [confirmedNote, setConfirmedNote] = useState("");
   const [payuUrl, setPayuUrl] = useState("");
   const [payuTxn, setPayuTxn] = useState("");
   const paidTxn = useRef("");
+  const reservedBookingIdsRef = useRef<number[]>([]);
 
   useEffect(() => {
     if (!isBookingPayment) return;
@@ -148,17 +163,20 @@ export function RentalCartScreen() {
   );
 
   const subtotal = lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const needsFallbackDateTime = !isBookingPayment && lines.some((line) => !line.date || !line.startTime);
   const bookingAmount = Number(bookingPayment?.amount);
   const payableTotal = isBookingPayment ? (Number.isFinite(bookingAmount) && bookingAmount > 0 ? bookingAmount : 0) : subtotal;
   const bookingStatus = String(bookingPayment?.status || "").toLowerCase();
-  const bookingMinutesLeft = bookingPayment ? minutesLeft(bookingPayment.paymentDueAt, clock) : null;
+  const bookingExpiresAt = bookingPayment?.reservationExpiresAt || bookingPayment?.paymentDueAt;
+  const bookingMinutesLeft = bookingPayment ? minutesLeft(bookingExpiresAt, clock) : null;
+  const isPayableStatus = bookingStatus === "payment_pending" || bookingStatus === "reserved";
   const bookingExpired =
     Boolean(bookingPayment) &&
-    (bookingStatus === "expired" || (bookingStatus === "payment_pending" && bookingMinutesLeft === 0));
+    (bookingStatus === "expired" || (isPayableStatus && bookingMinutesLeft === 0));
   const bookingAlreadyConfirmed =
     Boolean(bookingPayment) && ["confirmed", "completed", "paid"].includes(bookingStatus);
   const bookingCanPay =
-    Boolean(bookingPayment) && bookingStatus === "payment_pending" && !bookingExpired && !done;
+    Boolean(bookingPayment) && isPayableStatus && !bookingExpired && !done;
 
   const createBooking = async () => {
     if (busy) return;
@@ -215,11 +233,11 @@ export function RentalCartScreen() {
       return;
     }
     if (!lines.length) return;
-    if (!date.trim()) {
+    if (needsFallbackDateTime && !date.trim()) {
       setError("Select a date.");
       return;
     }
-    if (!time.trim()) {
+    if (needsFallbackDateTime && !time.trim()) {
       setError("Select a time.");
       return;
     }
@@ -246,18 +264,50 @@ export function RentalCartScreen() {
     }
     setError("");
     setBusy(true);
+    const returnUrl =
+      Platform.OS === "web" && typeof window !== "undefined"
+        ? `${window.location.origin}/rentals`
+        : "https://www.cropvibe.com";
+    const allServerListings = lines.every((line) => /^\d+$/.test(String(line.listingId).trim()));
     try {
-      const started = await startPayUCheckout(token, {
-        amount: subtotal,
-        productinfo: lines.map((line) => line.title).join(", "),
-        firstname: user?.fullName?.trim() || "Customer",
-        email,
-        phone: user?.phone || "",
-        method: paymentMethod,
-        returnUrl: "https://www.cropvibe.com"
-      });
-      setPayuTxn(started.txnid);
-      setPayuUrl(started.startUrl);
+      if (allServerListings) {
+        const items = lines.map((line) => ({
+          listingId: line.listingId,
+          date: line.date || displayDateToIso(date),
+          startTime: line.startTime || time,
+          ...(line.endTime ? { endTime: line.endTime } : {}),
+          ...(line.startMinutes != null ? { startMinutes: line.startMinutes } : {}),
+          ...(line.endMinutes != null ? { endMinutes: line.endMinutes } : {})
+        }));
+        const reserved = await reserveCartCheckout(token, {
+          items,
+          location: place.trim(),
+          method: paymentMethod,
+          returnUrl,
+          email,
+          firstname: user?.fullName?.trim() || "Customer",
+          phone: user?.phone || ""
+        });
+        reservedBookingIdsRef.current = (reserved.bookings || []).map((b) => Number(b.id)).filter((id) => Number.isFinite(id));
+        if (!reserved.payment?.startUrl || !reserved.payment?.txnid) {
+          throw new Error("PayU checkout link could not be generated.");
+        }
+        setPayuTxn(reserved.payment.txnid);
+        setPayuUrl(reserved.payment.startUrl);
+      } else {
+        reservedBookingIdsRef.current = [];
+        const started = await startPayUCheckout(token, {
+          amount: subtotal,
+          productinfo: lines.map((line) => line.title).join(", "),
+          firstname: user?.fullName?.trim() || "Customer",
+          email,
+          phone: user?.phone || "",
+          method: paymentMethod,
+          returnUrl
+        });
+        setPayuTxn(started.txnid);
+        setPayuUrl(started.startUrl);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "PayU did not open.");
     } finally {
@@ -281,33 +331,63 @@ export function RentalCartScreen() {
         const refreshed = await fetchMyRentalBookings(token).catch(() => null);
         const updated = (refreshed?.bookings || []).find((b) => Number(b.id) === bookingIdParam);
         if (updated) setBookingPayment(updated);
+        const codeLabel = updated?.bookingCode ? ` (${updated.bookingCode})` : "";
+        setConfirmedNote(
+          String(updated?.status || "").toLowerCase() === "refund_required"
+            ? "Reservation hold expired before payment settled. Refund initiated."
+            : `Payment received. Your booking is confirmed${codeLabel}.`
+        );
+        setDone(true);
+        return;
+      }
+      if (reservedBookingIdsRef.current.length > 0) {
+        const refreshed = await fetchMyRentalBookings(token).catch(() => null);
+        const matched = (refreshed?.bookings || []).filter((b) =>
+          reservedBookingIdsRef.current.includes(Number(b.id))
+        );
+        const refunded = matched.some((b) => String(b.status || "").toLowerCase() === "refund_required");
+        const codes = matched.map((b) => b.bookingCode).filter((code): code is string => Boolean(code));
+        if (refunded && !matched.some((b) => String(b.status || "").toLowerCase() === "confirmed")) {
+          setError("Reservation window expired before payment finished. A refund has been initiated automatically.");
+          return;
+        }
+        setConfirmedNote(
+          codes.length
+            ? `Instant booking confirmed (${codes.join(", ")}).`
+            : "Payment received. Your instant booking is confirmed."
+        );
+        await clearRentalCart();
+        setLines([]);
         setDone(true);
         return;
       }
       for (const line of lines) {
+        const itemDate = line.date ? isoToDisplayDate(line.date) : date;
+        const itemStart = line.startTime || time;
         const title = line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title;
         await saveCustomerRentalBooking({
           listingId: line.listingId,
           title,
           category: line.category,
           location: place,
-          date,
-          note: `Time ${time}. PayU ${method?.title || paymentMethod}. Txn ${txnid}`
+          date: itemDate,
+          note: `Time ${itemStart}${line.endTime ? ` - ${line.endTime}` : ""}. PayU ${method?.title || paymentMethod}. Txn ${txnid}`
         });
         await addCustomerBooking({
           listingId: line.listingId,
           listingTitle: title,
           customerName: user?.fullName?.trim() || "Customer",
           customerPhone: user?.phone?.trim() || "",
-          bookingDate: date,
-          startTime: time,
-          endTime: "",
+          bookingDate: itemDate,
+          startTime: itemStart,
+          endTime: line.endTime || "",
           duration: line.option,
           pickupLocation: place,
           notes: `PayU ${method?.title || paymentMethod}`
         });
       }
       await uploadCustomerBookings(token);
+      setConfirmedNote("Booking created and confirmed.");
       await clearRentalCart();
       setLines([]);
       setDone(true);
@@ -351,9 +431,10 @@ export function RentalCartScreen() {
             <Ionicons name="checkmark-circle" size={22} color={APP_LIME} />
             <View style={{ flex: 1 }}>
               <Text style={styles.done}>
-                {isBookingPayment
-                  ? "Payment received. Your booking is confirmed."
-                  : `Booking created for ${date} at ${time}.`}
+                {confirmedNote ||
+                  (isBookingPayment
+                    ? "Payment received. Your booking is confirmed."
+                    : "Booking confirmed.")}
               </Text>
               <Pressable
                 style={styles.viewBookingsLink}
@@ -418,14 +499,19 @@ export function RentalCartScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.itemTitle}>{bookingPayment.title}</Text>
+                {bookingPayment.bookingCode ? (
+                  <Text style={styles.itemSlot}>{bookingPayment.bookingCode}</Text>
+                ) : null}
                 <Text style={styles.payHint}>
                   {bookingExpired
-                    ? "30-minute payment window expired"
+                    ? "Payment window expired"
                     : bookingAlreadyConfirmed
                       ? "Booking confirmed"
                       : bookingCanPay && bookingMinutesLeft != null
-                        ? `Approved · Pay within ${bookingMinutesLeft} min to confirm`
-                        : "Approved booking · Payment needed to confirm"}
+                        ? bookingStatus === "reserved"
+                          ? `Slot reserved · Pay within ${bookingMinutesLeft} min to confirm`
+                          : `Approved · Pay within ${bookingMinutesLeft} min to confirm`
+                        : "Payment needed to confirm"}
                 </Text>
               </View>
               <Text style={styles.itemPrice}>{rupee(payableTotal)}</Text>
@@ -458,38 +544,50 @@ export function RentalCartScreen() {
               const categoryId = portalCategoryForListing(line.category, line.title);
               const fallback = RENTAL_CATALOG_SUBS[categoryId]?.[0]?.image ?? RENTAL_CATALOG_SUBS.machinery[0].image;
               const photo = uploaded ? { uri: uploaded } : catalog?.image ?? fallback;
+              const slotText = formatLineSlot(line);
+              const hasSlot = Boolean(line.date && line.startTime);
               return (
-                <View key={lineKey(line)} style={styles.itemCard}>
+                <View key={rentalCartLineKey(line)} style={styles.itemCard}>
                   <View style={styles.itemCopy}>
                     <Text style={styles.itemTitle}>{line.title}</Text>
-                    <Text style={styles.itemPrice}>{rupee(line.unitPrice * line.quantity)}</Text>
-                    <View style={styles.qtyRow}>
-                      <Pressable
-                        style={styles.qtyBtn}
-                        onPress={() => {
-                          void updateRentalCartQuantity(line.listingId, line.option, line.quantity - 1).then(setLines);
-                        }}
-                        accessibilityLabel={`Decrease ${line.title}`}
-                      >
-                        <Text style={styles.qtyBtnText}>−</Text>
-                      </Pressable>
-                      <Text style={styles.qtyValue}>{line.quantity}</Text>
-                      <Pressable
-                        style={styles.qtyBtn}
-                        onPress={() => {
-                          void updateRentalCartQuantity(line.listingId, line.option, line.quantity + 1).then(setLines);
-                        }}
-                        accessibilityLabel={`Increase ${line.title}`}
-                      >
-                        <Text style={styles.qtyBtnText}>+</Text>
-                      </Pressable>
+                    {slotText ? <Text style={styles.itemSlot}>{slotText}</Text> : null}
+                    <View style={styles.itemPriceRow}>
+                      <Text style={styles.itemPrice}>{rupee(line.unitPrice * line.quantity)}</Text>
+                      {line.bookingMode === "instant" ? (
+                        <View style={styles.itemSlotBadge}>
+                          <Text style={styles.itemSlotBadgeText}>Instant Confirm</Text>
+                        </View>
+                      ) : null}
                     </View>
+                    {!hasSlot ? (
+                      <View style={styles.qtyRow}>
+                        <Pressable
+                          style={styles.qtyBtn}
+                          onPress={() => {
+                            void updateRentalCartQuantity(line, line.quantity - 1).then(setLines);
+                          }}
+                          accessibilityLabel={`Decrease ${line.title}`}
+                        >
+                          <Text style={styles.qtyBtnText}>−</Text>
+                        </Pressable>
+                        <Text style={styles.qtyValue}>{line.quantity}</Text>
+                        <Pressable
+                          style={styles.qtyBtn}
+                          onPress={() => {
+                            void updateRentalCartQuantity(line, line.quantity + 1).then(setLines);
+                          }}
+                          accessibilityLabel={`Increase ${line.title}`}
+                        >
+                          <Text style={styles.qtyBtnText}>+</Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
                   </View>
                   <Image source={photo} style={styles.photo} resizeMode="cover" />
                   <Pressable
                     style={styles.roundBtn}
                     onPress={() => {
-                      void removeRentalCartLine(line.listingId, line.option).then(setLines);
+                      void removeRentalCartLine(line).then(setLines);
                     }}
                     accessibilityLabel={`Remove ${line.title}`}
                   >
@@ -502,19 +600,21 @@ export function RentalCartScreen() {
 
         {!isBookingPayment && lines.length > 0 ? (
           <>
-            <View style={styles.split}>
-              <View style={styles.splitCell}>
-                <BookingDateField plain dark label="Date" value={date} onChange={setDate} />
-              </View>
-              <View style={styles.splitRule} />
-              <Pressable style={styles.splitCell} onPress={() => setTimeOpen(true)} accessibilityRole="button">
-                <Ionicons name="time-outline" size={18} color={APP_LIME} />
-                <View style={{ marginLeft: 8 }}>
-                  <Text style={styles.fieldLabel}>Time</Text>
-                  <Text style={[styles.fieldValue, time ? null : styles.fieldPlaceholder]}>{time || "Select"}</Text>
+            {needsFallbackDateTime ? (
+              <View style={styles.split}>
+                <View style={styles.splitCell}>
+                  <BookingDateField plain dark label="Date" value={date} onChange={setDate} />
                 </View>
-              </Pressable>
-            </View>
+                <View style={styles.splitRule} />
+                <Pressable style={styles.splitCell} onPress={() => setTimeOpen(true)} accessibilityRole="button">
+                  <Ionicons name="time-outline" size={18} color={APP_LIME} />
+                  <View style={{ marginLeft: 8 }}>
+                    <Text style={styles.fieldLabel}>Time</Text>
+                    <Text style={[styles.fieldValue, time ? null : styles.fieldPlaceholder]}>{time || "Select"}</Text>
+                  </View>
+                </Pressable>
+              </View>
+            ) : null}
 
             <Pressable style={styles.location} onPress={() => setMapOpen(true)} accessibilityRole="button">
               <Ionicons name="location-outline" size={18} color={APP_LIME} />
@@ -536,12 +636,20 @@ export function RentalCartScreen() {
                   <Text style={styles.billAmount}>{rupee(payableTotal)}</Text>
                 </View>
               ) : (
-                lines.map((line) => (
-                  <View key={`bill-${lineKey(line)}`} style={styles.billRow}>
-                    <Text style={styles.billName}>{line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title}</Text>
-                    <Text style={styles.billAmount}>{rupee(line.unitPrice * line.quantity)}</Text>
-                  </View>
-                ))
+                lines.map((line) => {
+                  const slotText = formatLineSlot(line);
+                  return (
+                    <View key={`bill-${rentalCartLineKey(line)}`} style={styles.billRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.billName}>
+                          {line.quantity > 1 ? `${line.title} × ${line.quantity}` : line.title}
+                        </Text>
+                        {slotText ? <Text style={styles.billSlot}>{slotText}</Text> : null}
+                      </View>
+                      <Text style={styles.billAmount}>{rupee(line.unitPrice * line.quantity)}</Text>
+                    </View>
+                  );
+                })
               )}
               <View style={styles.billRow}>
                 <Text style={styles.billName}>Tax</Text>
@@ -781,7 +889,17 @@ const styles = StyleSheet.create({
   },
   itemCopy: { flex: 1 },
   itemTitle: { color: APP_TEXT, fontSize: 16, fontWeight: "800" },
-  itemPrice: { color: APP_LIME, fontSize: 16, fontWeight: "800", marginTop: 6 },
+  itemSlot: { color: APP_TEXT_MUTED, fontSize: 12, fontWeight: "600", marginTop: 4 },
+  itemPriceRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 },
+  itemPrice: { color: APP_LIME, fontSize: 16, fontWeight: "800" },
+  itemSlotBadge: {
+    backgroundColor: "rgba(201, 255, 53, 0.14)",
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3
+  },
+  itemSlotBadgeText: { color: APP_LIME, fontSize: 11, fontWeight: "700" },
+  billSlot: { color: APP_TEXT_MUTED, fontSize: 11, marginTop: 2 },
   qtyRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
   qtyBtn: {
     width: 32,

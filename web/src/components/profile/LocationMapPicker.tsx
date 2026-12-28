@@ -40,12 +40,85 @@ async function nominatimSearch(query: string) {
   return { lat, lng, label: rows[0]?.display_name?.trim() || q };
 }
 
-export async function reverseGeocodeLocation(lat: number, lng: number) {
+export async function reverseGeocodeLocation(lat: number, lng: number, googleMapsKey?: string | null) {
+  const key = String(googleMapsKey || "").trim();
+  const cleanPlusCode = (raw: string) =>
+    raw.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4},?\s*/i, "").trim();
+  if (key) {
+    try {
+      const response = await fetch(
+        `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(`${lat},${lng}`)}&key=${encodeURIComponent(key)}`
+      );
+      const data = (await response.json()) as {
+        status?: string;
+        results?: Array<{ formatted_address?: string; types?: string[] }>;
+      };
+      if (data?.status === "OK" && Array.isArray(data.results) && data.results.length > 0) {
+        const fineTypes = [
+          "street_address",
+          "premise",
+          "subpremise",
+          "establishment",
+          "point_of_interest",
+          "sublocality",
+          "sublocality_level_1",
+          "sublocality_level_2",
+          "neighborhood",
+          "locality"
+        ];
+        const isPurePlus = (r: { types?: string[] }) =>
+          Array.isArray(r.types) && r.types.length === 1 && r.types[0] === "plus_code";
+        const isFine = (r: { types?: string[] }) =>
+          Array.isArray(r.types) && r.types.some((t) => fineTypes.includes(t));
+        const ordered = [
+          ...data.results.filter((r) => !isPurePlus(r) && isFine(r)),
+          ...data.results.filter((r) => !isPurePlus(r)),
+          ...data.results
+        ];
+        for (const item of ordered) {
+          const cleaned = cleanPlusCode(String(item?.formatted_address || ""));
+          if (cleaned && cleaned.includes(",")) return cleaned;
+        }
+      }
+    } catch {
+      // fall through to Nominatim
+    }
+  }
   try {
     const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}`
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=18&addressdetails=1`
     );
-    const data = (await response.json()) as { display_name?: string };
+    const data = (await response.json()) as {
+      display_name?: string;
+      address?: {
+        road?: string;
+        residential?: string;
+        neighbourhood?: string;
+        suburb?: string;
+        hamlet?: string;
+        village?: string;
+        city?: string;
+        town?: string;
+        state?: string;
+        postcode?: string;
+        country?: string;
+      };
+    };
+    const addr = data.address || {};
+    const parts: string[] = [];
+    const pushUnique = (raw?: string) => {
+      const clean = String(raw || "").trim();
+      if (!clean) return;
+      if (parts.some((p) => p.toLowerCase() === clean.toLowerCase())) return;
+      parts.push(clean);
+    };
+    pushUnique(addr.road || addr.residential);
+    pushUnique(addr.neighbourhood || addr.suburb || addr.hamlet || addr.village);
+    pushUnique(addr.city || addr.town);
+    const stateZip = [addr.state, addr.postcode].filter(Boolean).join(" ").trim();
+    pushUnique(stateZip || addr.state);
+    pushUnique(addr.country);
+    if (parts.length >= 2) return parts.join(", ");
     return data.display_name?.trim() || formatCoordLabel(lat, lng);
   } catch {
     return formatCoordLabel(lat, lng);

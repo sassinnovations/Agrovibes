@@ -178,7 +178,7 @@ export function AppNavigator() {
               onClose={() => {
                 closeCreateModal();
               }}
-              onVideoPosted={(post) => {
+              onVideoPosted={(post?: HomePost) => {
                 if (post) pendingFeedPostRef.current = post;
                 setHomeRefreshToken((v) => v + 1);
               }}
