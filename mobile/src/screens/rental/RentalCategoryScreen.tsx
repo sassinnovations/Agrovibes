@@ -14,7 +14,7 @@ import { BookingDateField } from "./BookingDateField";
 import { portalCategoryForListing, RENTAL_CATEGORIES, rentalCategoryById } from "./rentalCategories";
 import { RENTAL_CATALOG_SUBS, rentalSubCategoryForListing, type RentalCatalogItem, type RentalCatalogSub } from "./rentalCatalog";
 import { displayDateToIso, isSlotPast, isoToDisplayDate, todayIso } from "./rentalBookingTime";
-import { addRentalCartLine, setRentalCartLine } from "./rentalCart";
+import { addRentalCartLine, getRentalCart } from "./rentalCart";
 import { filterRentalsWithinRadius, MAX_RENTAL_RADIUS_KM } from "./rentalLocationFilter";
 import { readRentalPlace } from "./rentalPlace";
 import { providerCoverFor } from "../provider/dashboard/providerAssets";
@@ -32,20 +32,6 @@ function listingImageUrl(item: RentalCatalogItem) {
     return uri || undefined;
   }
   return undefined;
-}
-
-function rememberCartItem(item: RentalCatalogItem, categoryTitle: string) {
-  return addRentalCartLine({
-    listingId: item.id,
-    title: item.title,
-    category: categoryTitle,
-    option: item.options[0] || item.unitLabel,
-    quantity: 1,
-    unitPrice: item.price,
-    unitLabel: item.unitLabel,
-    mrp: item.mrp,
-    imageUrl: listingImageUrl(item)
-  });
 }
 
 function rentalImageFit(source: ImageSourcePropType): "cover" | "contain" {
@@ -72,6 +58,7 @@ function liveListingToCatalog(row: {
   imageUrl?: string | null;
   dailyRate?: number | string | null;
   rateUnit?: string | null;
+  bookingMode?: "instant" | "request" | string | null;
   locationLabel?: string | null;
   distanceKm?: number | string | null;
   providerUserId?: number | null;
@@ -84,6 +71,7 @@ function liveListingToCatalog(row: {
   const away = Number.isFinite(distance) ? `${distance} km away` : "";
   const price = Number(String(row.dailyRate ?? "").replace(/[^0-9.]/g, "")) || 0;
   const uploaded = String(row.imageUrl || "").trim();
+  const bookingMode = String(row.bookingMode || "instant").toLowerCase() === "request" ? "request" : "instant";
   return {
     id: String(row.id),
     categoryId,
@@ -93,15 +81,16 @@ function liveListingToCatalog(row: {
     detail: `${row.title} is an approved Cropvibe listing.`,
     rating: 0,
     reviewLabel: "New",
-    eta: "Approved",
-    tag: "Approved",
+    eta: bookingMode === "request" ? "Approval" : "Instant",
+    tag: bookingMode === "request" ? "Approval" : "Instant",
     options: ["Book"],
     discountPct: 0,
     price,
     mrp: price,
     unitLabel: row.rateUnit || "Booking",
     image: providerCoverFor(row.title, row.category, uploaded || undefined),
-    providerUserId: row.providerUserId ?? null
+    providerUserId: row.providerUserId ?? null,
+    bookingMode
   };
 }
 
@@ -133,6 +122,7 @@ export function RentalCategoryScreen() {
   const category = rentalCategoryById(route.params?.categoryId || "");
   const routeSub = String(route.params?.sub || "").trim();
   const focusListingId = String(route.params?.focusListingId || "").trim();
+  const autoBook = Boolean(route.params?.autoBook);
   const { width } = useWindowDimensions();
   const subs = category ? RENTAL_CATALOG_SUBS[category.id] ?? [] : [];
   const [activeSub, setActiveSub] = useState(() => {
@@ -141,14 +131,17 @@ export function RentalCategoryScreen() {
   });
   const [selected, setSelected] = useState<RentalCatalogItem | null>(null);
   const [option, setOption] = useState("");
-  const [quantity, setQuantity] = useState(0);
+  const [cartCount, setCartCount] = useState(0);
   const [liveItems, setLiveItems] = useState<RentalCatalogItem[]>([]);
   const [loadingLive, setLoadingLive] = useState(true);
   const focusedListingRef = React.useRef<string>("");
   const [bookRow, setBookRow] = useState<RentalCatalogItem | null>(null);
   const [bookDate, setBookDate] = useState(todayIso);
   const [bookTime, setBookTime] = useState("");
+  const [bookEndTime, setBookEndTime] = useState("");
   const [slots, setSlots] = useState<RentalSlot[]>([]);
+  const [slotsMode, setSlotsMode] = useState<"instant" | "request">("instant");
+  const [slotsReservationMin, setSlotsReservationMin] = useState(15);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [bookBusy, setBookBusy] = useState(false);
   const [bookError, setBookError] = useState("");
@@ -173,7 +166,19 @@ export function RentalCategoryScreen() {
         if (!active) return;
         const nextSlots = data.slots || [];
         setSlots(nextSlots);
-        setBookTime((prev) => (nextSlots.some((s) => s.time === prev && s.available && !isSlotPast(bookDate, s.time)) ? prev : ""));
+        setSlotsMode(
+          String(data.bookingMode || bookRow.bookingMode || "instant").toLowerCase() === "request"
+            ? "request"
+            : "instant"
+        );
+        if (Number.isFinite(Number(data.reservationMinutes))) {
+          setSlotsReservationMin(Number(data.reservationMinutes));
+        }
+        setBookTime((prev) => {
+          const valid = nextSlots.some((s) => s.time === prev && s.available && !isSlotPast(bookDate, s.time));
+          if (!valid) setBookEndTime("");
+          return valid ? prev : "";
+        });
       })
       .catch(() => {
         if (active) setSlots([]);
@@ -186,10 +191,61 @@ export function RentalCategoryScreen() {
     };
   }, [bookDate, bookRow, token]);
 
+  const effectiveBookMode: "instant" | "request" =
+    slotsMode || (bookRow?.bookingMode === "request" ? "request" : "instant");
+
+  const selectedRange = useMemo(() => {
+    if (!bookTime || !slots.length) return null;
+    const startIdx = slots.findIndex((s) => s.time === bookTime);
+    if (startIdx < 0) return null;
+    const startSlot = slots[startIdx];
+    const endIdx = bookEndTime
+      ? slots.findIndex(
+          (s) =>
+            (s.endTime || s.time) === bookEndTime &&
+            (s.startMinutes ?? 0) >= (startSlot.startMinutes ?? 0)
+        )
+      : startIdx;
+    const resolvedEndIdx = endIdx >= startIdx ? endIdx : startIdx;
+    const endSlot = slots[resolvedEndIdx];
+    const startMin = startSlot.startMinutes ?? 360;
+    const endMin = endSlot.endMinutes ?? startMin + 60;
+    const durationHours = Math.max(0.5, Number(((endMin - startMin) / 60).toFixed(2)));
+    const baseRate = Number(bookRow?.price || 0);
+    const unit = String(bookRow?.unitLabel || "").toLowerCase();
+    const isHourly = unit.includes("hour") || unit === "hr" || unit === "hrs";
+    const price = baseRate > 0 ? (isHourly ? Math.max(1, Math.round(baseRate * durationHours)) : Math.round(baseRate)) : 0;
+    return {
+      startTime: startSlot.startTime || startSlot.time,
+      endTime: endSlot.endTime || endSlot.time,
+      startMinutes: startMin,
+      endMinutes: endMin,
+      durationHours,
+      price
+    };
+  }, [bookEndTime, bookRow?.price, bookRow?.unitLabel, bookTime, slots]);
+
+  const endOptions = useMemo(() => {
+    if (!bookTime || !slots.length) return [];
+    const startIdx = slots.findIndex((s) => s.time === bookTime);
+    if (startIdx < 0) return [];
+    const contiguous: RentalSlot[] = [];
+    for (let i = startIdx; i < slots.length; i += 1) {
+      const slot = slots[i];
+      if (!slot.available || isSlotPast(bookDate, slot.time, bookClock)) break;
+      if (i > startIdx) {
+        const prevEnd = slots[i - 1].endMinutes;
+        if (prevEnd != null && slot.startMinutes != null && slot.startMinutes !== prevEnd) break;
+      }
+      contiguous.push(slot);
+    }
+    return contiguous;
+  }, [bookDate, bookTime, bookClock, slots]);
+
   const openBookNowModal = (row: RentalCatalogItem) => {
     if (!token) {
       setBookError("Sign in again to book this listing.");
-      Alert.alert("Sign in required", "Sign in again to request a booking.");
+      Alert.alert("Sign in required", "Sign in again to book this listing.");
       return;
     }
     if (ownListing(row)) {
@@ -204,7 +260,58 @@ export function RentalCategoryScreen() {
     setBookError("");
     setBookDate(todayIso());
     setBookTime("");
+    setBookEndTime("");
+    setSlotsMode(row.bookingMode === "request" ? "request" : "instant");
     setBookRow(row);
+  };
+
+  const addSelectedToCart = async () => {
+    if (!bookRow || !selectedRange || bookBusy) return;
+    if (bookDate.length < 4 || bookDate < todayIso()) {
+      setBookError("Choose today or a future date.");
+      return;
+    }
+    if (isSlotPast(bookDate, selectedRange.startTime, bookClock)) {
+      setBookTime("");
+      setBookEndTime("");
+      setBookError("That time slot has already passed. Choose a later time.");
+      return;
+    }
+    setBookBusy(true);
+    setBookError("");
+    try {
+      const catTitle = category?.title || rentalCategoryById(bookRow.categoryId)?.title || "Rentals";
+      const nextLines = await addRentalCartLine({
+        listingId: bookRow.id,
+        title: bookRow.title,
+        category: catTitle,
+        option: bookRow.options[0] || bookRow.unitLabel || "Slot",
+        quantity: 1,
+        unitPrice: selectedRange.price > 0 ? selectedRange.price : bookRow.price,
+        unitLabel: bookRow.unitLabel,
+        rateUnit: bookRow.unitLabel,
+        mrp: bookRow.mrp,
+        imageUrl: listingImageUrl(bookRow),
+        date: bookDate,
+        startTime: selectedRange.startTime,
+        endTime: selectedRange.endTime,
+        startMinutes: selectedRange.startMinutes,
+        endMinutes: selectedRange.endMinutes,
+        durationHours: selectedRange.durationHours,
+        bookingMode: "instant"
+      });
+      setCartCount(nextLines.reduce((sum, line) => sum + line.quantity, 0));
+      const addedTitle = bookRow.title;
+      setBookRow(null);
+      setBookNotice(
+        `${addedTitle} (${isoToDisplayDate(bookDate)}, ${selectedRange.startTime} – ${selectedRange.endTime}) added to cart. Slots reserve at checkout.`
+      );
+      navigateToRentalCart(location);
+    } catch (err) {
+      setBookError(err instanceof Error ? err.message : "Could not add slot to cart.");
+    } finally {
+      setBookBusy(false);
+    }
   };
 
   const submitBookNow = async () => {
@@ -213,12 +320,13 @@ export function RentalCategoryScreen() {
       setBookError("Choose today or a future date.");
       return;
     }
-    if (!bookTime) {
+    if (!selectedRange) {
       setBookError("Choose an available time slot.");
       return;
     }
-    if (isSlotPast(bookDate, bookTime, bookClock)) {
+    if (isSlotPast(bookDate, selectedRange.startTime, bookClock)) {
       setBookTime("");
+      setBookEndTime("");
       setBookError("That time slot has already passed. Choose a later time.");
       return;
     }
@@ -228,11 +336,13 @@ export function RentalCategoryScreen() {
       const requested = await bookPublicRental(token, {
         listingId: bookRow.id,
         date: bookDate,
-        time: bookTime,
+        time: selectedRange.startTime,
+        startTime: selectedRange.startTime,
+        endTime: selectedRange.endTime,
         location: location === "Add location" || location === "All locations" ? "" : location
       });
       const bookedTitle = requested.booking?.title || bookRow.title;
-      const summary = `${bookedTitle} requested for ${isoToDisplayDate(bookDate)} at ${bookTime}. Pay within 30 minutes after the provider approves.`;
+      const summary = `${bookedTitle} requested for ${isoToDisplayDate(bookDate)} (${selectedRange.startTime} – ${selectedRange.endTime}). Pay within 30 minutes after the provider approves.`;
       setBookRow(null);
       setBookNotice(summary);
       if (Platform.OS !== "web") {
@@ -266,6 +376,11 @@ export function RentalCategoryScreen() {
     useCallback(() => {
       let active = true;
       setLoadingLive(true);
+      void getRentalCart()
+        .then((lines) => {
+          if (active) setCartCount(lines.reduce((sum, line) => sum + line.quantity, 0));
+        })
+        .catch(() => undefined);
       void (async () => {
         let activeLat = routeLat;
         let activeLng = routeLng;
@@ -315,10 +430,13 @@ export function RentalCategoryScreen() {
     const match = liveItems.find((item) => item.id === focusListingId);
     if (!match) return;
     focusedListingRef.current = focusListingId;
+    if (autoBook && !ownListing(match) && Number.isFinite(match.price) && match.price >= 1) {
+      openBookNowModal(match);
+      return;
+    }
     setSelected(match);
     setOption(match.options[0] ?? "");
-    setQuantity(0);
-  }, [focusListingId, liveItems]);
+  }, [autoBook, focusListingId, liveItems]);
 
   useEffect(() => {
     const next =
@@ -355,32 +473,15 @@ export function RentalCategoryScreen() {
   const ownListing = (item: RentalCatalogItem) =>
     Number(item.providerUserId) > 0 && Number(item.providerUserId) === Number(user?.id);
 
-  const openItem = (item: RentalCatalogItem, startQty: number, preferredOption?: string) => {
+  const openItem = (item: RentalCatalogItem, _startQty: number, preferredOption?: string) => {
     setSelected(item);
     setOption(preferredOption || item.options[0] || "");
-    setQuantity(startQty);
   };
 
   const bookSelected = () => {
     if (!selected) return;
-    if (Number(selected.providerUserId) > 0 && Number(selected.providerUserId) === Number(user?.id)) return;
-    const item = selected;
-    const chosen = option || item.options[0] || item.unitLabel;
-    const count = Math.max(quantity, 1);
-    void setRentalCartLine({
-      listingId: item.id,
-      title: item.title,
-      category: category?.title || item.title,
-      option: chosen,
-      quantity: count,
-      unitPrice: item.price,
-      unitLabel: item.unitLabel,
-      mrp: item.mrp,
-      imageUrl: listingImageUrl(item)
-    }).then(() => {
-      setSelected(null);
-      navigateToRentalCart(location);
-    });
+    setSelected(null);
+    navigateToRentalCart(location);
   };
 
   return (
@@ -454,22 +555,7 @@ export function RentalCategoryScreen() {
                         item={cardItem}
                         isOwn={ownListing(cardItem)}
                         onOpen={(chosen) => openItem(cardItem, 0, chosen)}
-                        onAdd={(chosen) => {
-                          if (ownListing(cardItem)) return;
-                          const catTitle = rentalCategoryById(cardItem.categoryId)?.title || "Rentals";
-                          void setRentalCartLine({
-                            listingId: cardItem.id,
-                            title: cardItem.title,
-                            category: catTitle,
-                            option: chosen || cardItem.options[0] || cardItem.unitLabel,
-                            quantity: 1,
-                            unitPrice: cardItem.price,
-                            unitLabel: cardItem.unitLabel,
-                            mrp: cardItem.mrp,
-                            imageUrl: listingImageUrl(cardItem)
-                          });
-                          openItem(cardItem, 1, chosen);
-                        }}
+                        onAdd={() => openBookNowModal(cardItem)}
                       />
                     </View>
                   ))}
@@ -528,23 +614,7 @@ export function RentalCategoryScreen() {
                       item={cardItem}
                       isOwn={ownListing(cardItem)}
                       onOpen={(chosen) => openItem(cardItem, 0, chosen)}
-                      onAdd={(chosen) => {
-                        if (ownListing(cardItem)) return;
-                        if (category) {
-                          void setRentalCartLine({
-                            listingId: cardItem.id,
-                            title: cardItem.title,
-                            category: category.title,
-                            option: chosen || cardItem.options[0] || cardItem.unitLabel,
-                            quantity: 1,
-                            unitPrice: cardItem.price,
-                            unitLabel: cardItem.unitLabel,
-                            mrp: cardItem.mrp,
-                            imageUrl: listingImageUrl(cardItem)
-                          });
-                        }
-                        openItem(cardItem, 1, chosen);
-                      }}
+                      onAdd={() => openBookNowModal(cardItem)}
                     />
                   </View>
                 ))}
@@ -560,10 +630,9 @@ export function RentalCategoryScreen() {
         location={location}
         categoryTitle={category?.title ?? ""}
         option={option}
-        quantity={quantity}
+        cartCount={cartCount}
         onClose={() => setSelected(null)}
         onOption={setOption}
-        onChangeQty={setQuantity}
         onBook={bookSelected}
         onRequestSlot={() => {
           if (selected) openBookNowModal(selected);
@@ -577,9 +646,32 @@ export function RentalCategoryScreen() {
             <View style={styles.bookModal}>
               <View style={styles.bookModalHead}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sheetTitle}>Book Now</Text>
+                  <View style={styles.modeBadgeRow}>
+                    <View
+                      style={[
+                        styles.modeBadgePill,
+                        effectiveBookMode === "request" ? styles.modeBadgeRequest : styles.modeBadgeInstant
+                      ]}
+                    >
+                      <Ionicons
+                        name={effectiveBookMode === "request" ? "time-outline" : "flash"}
+                        size={12}
+                        color={effectiveBookMode === "request" ? "#fde047" : APP_TEXT_ON_LIME}
+                      />
+                      <Text
+                        style={[
+                          styles.modeBadgeText,
+                          effectiveBookMode === "request" ? styles.modeBadgeTextRequest : null
+                        ]}
+                      >
+                        {effectiveBookMode === "request" ? "Request Booking" : "Instant Booking"}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.sheetTitle}>Select Date &amp; Time</Text>
                   <Text style={styles.sheetSub} numberOfLines={1}>
                     {bookRow.title} · {bookRow.price > 0 ? rupee(bookRow.price) : "Rate on request"}
+                    {bookRow.unitLabel ? ` / ${bookRow.unitLabel}` : ""}
                   </Text>
                 </View>
                 <Pressable style={styles.bookCloseBtn} onPress={() => setBookRow(null)} accessibilityLabel="Close">
@@ -595,16 +687,19 @@ export function RentalCategoryScreen() {
                   if (!iso) return;
                   setBookDate(iso);
                   setBookTime("");
+                  setBookEndTime("");
                   setBookError("");
                 }}
               />
 
-              <Text style={styles.slotLabel}>Available times</Text>
+              <Text style={styles.slotLabel}>Select start time</Text>
               {slotsLoading ? (
                 <View style={styles.slotLoadingRow}>
                   <ActivityIndicator size="small" color={APP_LIME} />
                   <Text style={styles.slotHint}>Loading slots…</Text>
                 </View>
+              ) : bookDate < todayIso() ? (
+                <Text style={styles.slotHint}>This date has passed. Choose today or a future date.</Text>
               ) : slots.length === 0 ? (
                 <Text style={styles.slotHint}>No slots available for this date.</Text>
               ) : (
@@ -619,6 +714,7 @@ export function RentalCategoryScreen() {
                         disabled={disabled}
                         onPress={() => {
                           setBookTime(slot.time);
+                          setBookEndTime(slot.endTime || slot.time);
                           setBookError("");
                         }}
                         style={[
@@ -642,8 +738,53 @@ export function RentalCategoryScreen() {
                 </ScrollView>
               )}
 
+              {endOptions.length > 0 ? (
+                <View style={{ marginTop: 6, marginBottom: 6 }}>
+                  <Text style={styles.slotLabel}>Select end time</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.endSlotRow}>
+                    {endOptions.map((slot) => {
+                      const val = slot.endTime || slot.time;
+                      const chosen = (bookEndTime || endOptions[0]?.endTime || endOptions[0]?.time) === val;
+                      return (
+                        <Pressable
+                          key={val}
+                          onPress={() => {
+                            setBookEndTime(val);
+                            setBookError("");
+                          }}
+                          style={[styles.slotChip, chosen ? styles.slotChipOn : null]}
+                        >
+                          <Text style={[styles.slotChipText, chosen ? styles.slotChipTextOn : null]}>{val}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              ) : null}
+
+              {selectedRange ? (
+                <View style={styles.rangeSummaryBox}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rangeSummaryTime}>
+                      {selectedRange.startTime} – {selectedRange.endTime} ({selectedRange.durationHours}{" "}
+                      {selectedRange.durationHours === 1 ? "hr" : "hrs"})
+                    </Text>
+                    <Text style={styles.rangeSummaryHint}>
+                      {effectiveBookMode === "request"
+                        ? "Provider reviews first"
+                        : `Held for ${slotsReservationMin} min once you proceed to checkout`}
+                    </Text>
+                  </View>
+                  <Text style={styles.rangeSummaryPrice}>
+                    {selectedRange.price > 0 ? rupee(selectedRange.price) : "Rate on request"}
+                  </Text>
+                </View>
+              ) : null}
+
               <Text style={styles.slotNote}>
-                Submitting holds this slot and notifies the provider. Payment is only after they approve (30 minutes).
+                {effectiveBookMode === "request"
+                  ? "This item uses Request Booking. Submitting holds the slot until the provider approves (30 min payment window)."
+                  : "Adding to cart does not lock the slot yet. All selected slots are reserved atomically when you proceed to payment."}
               </Text>
               {bookError ? <Text style={styles.bookErrorText}>{bookError}</Text> : null}
 
@@ -651,17 +792,31 @@ export function RentalCategoryScreen() {
                 <Pressable style={styles.bookCancelBtn} onPress={() => setBookRow(null)}>
                   <Text style={styles.bookCancelText}>Cancel</Text>
                 </Pressable>
-                <Pressable
-                  style={[styles.bookSubmitBtn, (!bookTime || bookBusy) ? styles.bookSubmitOff : null]}
-                  disabled={!bookTime || bookBusy}
-                  onPress={() => void submitBookNow()}
-                >
-                  {bookBusy ? (
-                    <ActivityIndicator size="small" color={APP_TEXT_ON_LIME} />
-                  ) : (
-                    <Text style={styles.bookSubmitText}>Submit booking request</Text>
-                  )}
-                </Pressable>
+                {effectiveBookMode === "request" ? (
+                  <Pressable
+                    style={[styles.bookSubmitBtn, (!selectedRange || bookBusy) ? styles.bookSubmitOff : null]}
+                    disabled={!selectedRange || bookBusy}
+                    onPress={() => void submitBookNow()}
+                  >
+                    {bookBusy ? (
+                      <ActivityIndicator size="small" color={APP_TEXT_ON_LIME} />
+                    ) : (
+                      <Text style={styles.bookSubmitText}>Submit booking request</Text>
+                    )}
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    style={[styles.bookSubmitBtn, (!selectedRange || bookBusy) ? styles.bookSubmitOff : null]}
+                    disabled={!selectedRange || bookBusy}
+                    onPress={() => void addSelectedToCart()}
+                  >
+                    {bookBusy ? (
+                      <ActivityIndicator size="small" color={APP_TEXT_ON_LIME} />
+                    ) : (
+                      <Text style={styles.bookSubmitText}>Add to Cart &amp; Pay</Text>
+                    )}
+                  </Pressable>
+                )}
               </View>
             </View>
           ) : null}
@@ -764,10 +919,9 @@ function RentalSheet({
   location,
   categoryTitle,
   option,
-  quantity,
+  cartCount,
   onClose,
   onOption,
-  onChangeQty,
   onBook,
   onRequestSlot
 }: {
@@ -776,14 +930,12 @@ function RentalSheet({
   location: string;
   categoryTitle: string;
   option: string;
-  quantity: number;
+  cartCount: number;
   onClose: () => void;
   onOption: (value: string) => void;
-  onChangeQty: (value: number) => void;
   onBook: () => void;
   onRequestSlot: () => void;
 }) {
-  const count = Math.max(quantity, 0);
   return (
     <Modal visible={!!item} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.sheetBackdrop}>
@@ -831,26 +983,13 @@ function RentalSheet({
                   </View>
                   {item.price > 0 ? <Text style={styles.unit}>{unitPrice(item)}</Text> : null}
                 </View>
-                {isOwn ? null : count > 0 ? (
-                  <View style={styles.stepper}>
-                    <Pressable onPress={() => onChangeQty(count - 1)} hitSlop={8}>
-                      <Text style={styles.stepGlyph}>−</Text>
-                    </Pressable>
-                    <Text style={styles.stepCount}>{count}</Text>
-                    <Pressable onPress={() => onChangeQty(count + 1)} hitSlop={8}>
-                      <Text style={styles.stepGlyph}>+</Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <Pressable style={styles.sheetAdd} onPress={() => onChangeQty(1)}>
-                    <Text style={styles.sheetAddText}>Add</Text>
-                  </Pressable>
-                )}
               </View>
               <View style={styles.offerRow}>
                 <Ionicons name="pricetag" size={16} color={APP_LIME} />
-                <Text style={styles.offerText}>Payment offers</Text>
-                <Text style={styles.offerValue}>{item.discountPct > 0 ? `${rupee(item.mrp - item.price)} OFF` : "Available"}</Text>
+                <Text style={styles.offerText}>Booking mode</Text>
+                <Text style={styles.offerValue}>
+                  {item.bookingMode === "request" ? "Provider approval" : "Instant booking"}
+                </Text>
               </View>
               {isOwn ? (
                 <View style={styles.ownNotice}>
@@ -864,12 +1003,16 @@ function RentalSheet({
                   <Pressable style={styles.cartOutlineBtn} onPress={onBook}>
                     <Text style={styles.cartOutlineText}>View Cart</Text>
                     <Text style={styles.cartOutlineCount}>
-                      {Math.max(count, 1)} {Math.max(count, 1) === 1 ? item.unitLabel.toLowerCase() : `${item.unitLabel.toLowerCase()}s`}
+                      {cartCount > 0 ? `${cartCount} slot${cartCount === 1 ? "" : "s"} in cart` : "Checkout empty"}
                     </Text>
                   </Pressable>
                   <Pressable style={styles.bookNowPrimaryBtn} onPress={onRequestSlot}>
-                    <Text style={styles.bookText}>Book Now</Text>
-                    <Text style={styles.bookCount}>Pay after approval (30m)</Text>
+                    <Text style={styles.bookText}>
+                      {item.bookingMode === "request" ? "Request Booking" : "Select Date & Time"}
+                    </Text>
+                    <Text style={styles.bookCount}>
+                      {item.bookingMode === "request" ? "Pay after approval (30m)" : "Instant confirmation"}
+                    </Text>
                   </Pressable>
                 </View>
               )}
@@ -1172,5 +1315,37 @@ const styles = StyleSheet.create({
     borderColor: "rgba(201, 255, 53, 0.35)"
   },
   bookNoticeText: { color: APP_TEXT, fontSize: 12, lineHeight: 17, fontWeight: "600" },
-  bookNoticeLink: { color: APP_LIME, fontSize: 12, fontWeight: "800" }
+  bookNoticeLink: { color: APP_LIME, fontSize: 12, fontWeight: "800" },
+  modeBadgeRow: { flexDirection: "row", marginBottom: 6 },
+  modeBadgePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4
+  },
+  modeBadgeInstant: { backgroundColor: APP_LIME },
+  modeBadgeRequest: {
+    backgroundColor: "rgba(250, 204, 21, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(250, 204, 21, 0.45)"
+  },
+  modeBadgeText: { color: APP_TEXT_ON_LIME, fontSize: 11, fontWeight: "800" },
+  modeBadgeTextRequest: { color: "#fde047" },
+  endSlotRow: { gap: 8, paddingVertical: 2 },
+  rangeSummaryBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 8,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "rgba(201, 255, 53, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(201, 255, 53, 0.3)"
+  },
+  rangeSummaryTime: { color: APP_TEXT, fontSize: 13, fontWeight: "800" },
+  rangeSummaryHint: { color: APP_TEXT_MUTED, fontSize: 11, marginTop: 2 },
+  rangeSummaryPrice: { color: APP_LIME, fontSize: 16, fontWeight: "800" }
 });

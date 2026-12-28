@@ -3,7 +3,7 @@ import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useCallback, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../../../auth/AuthContext";
 import { navigateToHome } from "../../../navigation/navigationRef";
 import { fetchProviderBookings } from "../../../services/api";
@@ -43,6 +43,7 @@ export function ProviderOverviewScreen() {
   const { token, user } = useAuth();
   const [status, setStatus] = useState<ProviderApprovalStatus>("not_submitted");
   const [draft, setDraft] = useState<ProviderRegistrationDraft | null>(null);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [kpi, setKpi] = useState<KpiSummary>({
     activeListings: 0,
@@ -96,6 +97,7 @@ export function ProviderOverviewScreen() {
         estimatedRevenue: revenue
       });
     } finally {
+      setInitialLoading(false);
       setRefreshing(false);
     }
   }, [token]);
@@ -169,6 +171,12 @@ export function ProviderOverviewScreen() {
   return (
     <View style={styles.screen}>
       <ProviderChromeHeader />
+      {initialLoading ? (
+        <View style={styles.loadingState}>
+          <ActivityIndicator size="large" color={APP_LIME} />
+          <Text style={styles.loadingText}>Loading your provider dashboard...</Text>
+        </View>
+      ) : (
       <ScrollView
         contentContainerStyle={styles.body}
         showsVerticalScrollIndicator={false}
@@ -446,12 +454,15 @@ export function ProviderOverviewScreen() {
           </Pressable>
         )}
       </ScrollView>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#121412" },
+  loadingState: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
+  loadingText: { color: APP_TEXT_MUTED, fontSize: 13, fontWeight: "600" },
   body: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 36, gap: 16 },
   heroCard: {
     borderRadius: 22,

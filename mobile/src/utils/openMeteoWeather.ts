@@ -305,34 +305,47 @@ export async function searchOpenMeteoPlaces(query: string, limit = 6): Promise<W
   return rows.map(placeFromHit).filter((row) => isUsableLatLng(row.lat, row.lng));
 }
 
+function formatNominatimExactAddress(data: {
+  name?: string;
+  display_name?: string;
+  address?: {
+    road?: string;
+    residential?: string;
+    hamlet?: string;
+    village?: string;
+    suburb?: string;
+    neighbourhood?: string;
+    city_district?: string;
+    town?: string;
+    city?: string;
+    state?: string;
+    postcode?: string;
+    country?: string;
+  };
+}): string | null {
+  const addr = data?.address || {};
+  const parts: string[] = [];
+  const pushUnique = (raw?: string) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    if (parts.some((p) => p.toLowerCase() === lower)) return;
+    parts.push(clean);
+  };
+  pushUnique(addr.road || addr.residential);
+  pushUnique(addr.neighbourhood || addr.suburb || addr.hamlet || addr.village);
+  if (parts.length < 2) pushUnique(addr.city_district || addr.town || data?.name);
+  pushUnique(addr.city || addr.town);
+  const stateZip = [addr.state, addr.postcode].filter(Boolean).join(" ").trim();
+  pushUnique(stateZip || addr.state);
+  pushUnique(addr.country);
+  if (parts.length >= 2) return parts.join(", ");
+  return data?.display_name ? String(data.display_name).trim() : null;
+}
+
 export async function reverseGeocodePlace(lat: number, lng: number): Promise<WeatherPlace | null> {
-  // Open-Meteo geocoding has /v1/search only (no /v1/reverse). Use BigDataCloud's
-  // CORS-friendly client reverse API, then fall back to Nominatim.
-  try {
-    const data = (await fetchJson(
-      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`
-    )) as {
-      city?: string;
-      locality?: string;
-      principalSubdivision?: string;
-      countryName?: string;
-    };
-    const name = String(data.city || data.locality || "").trim();
-    const admin1 = String(data.principalSubdivision || "").trim();
-    const country = String(data.countryName || "").trim();
-    if (name || admin1) {
-      return placeFromHit({
-        name: name || admin1,
-        admin1: admin1 || undefined,
-        admin2: name || undefined,
-        country: country || undefined,
-        latitude: lat,
-        longitude: lng
-      });
-    }
-  } catch {
-    /* try Nominatim */
-  }
+  // Prefer Nominatim zoom=18 first so large cities resolve to the exact neighborhood/area
+  // instead of a generic city name; fall back to BigDataCloud if Nominatim is unavailable.
   try {
     const isNative = typeof document === "undefined";
     const data = (await fetchJson(
@@ -343,30 +356,74 @@ export async function reverseGeocodePlace(lat: number, lng: number): Promise<Wea
       name?: string;
       display_name?: string;
       address?: {
+        road?: string;
+        residential?: string;
         hamlet?: string;
         village?: string;
         suburb?: string;
         neighbourhood?: string;
+        city_district?: string;
         city?: string;
         town?: string;
         county?: string;
         state_district?: string;
         state?: string;
+        postcode?: string;
         country?: string;
       };
     };
     const addr = data.address || {};
     const name = String(
-      addr.hamlet || addr.village || addr.suburb || addr.neighbourhood || addr.town || addr.city || data.name || ""
+      addr.hamlet ||
+        addr.village ||
+        addr.suburb ||
+        addr.neighbourhood ||
+        addr.city_district ||
+        addr.town ||
+        addr.city ||
+        data.name ||
+        ""
     ).trim();
     const admin1 = String(addr.state || "").trim();
-    const admin2 = String(addr.state_district || addr.county || "").trim();
+    const admin2 = String(addr.state_district || addr.county || addr.city || "").trim();
     const country = String(addr.country || "").trim();
-    if (name || admin1 || data.display_name) {
-      return placeFromHit({
+    const exactLabel = formatNominatimExactAddress(data);
+    if (name || admin1 || exactLabel) {
+      const base = placeFromHit({
         name: name || admin2 || admin1 || String(data.display_name || "").split(",")[0],
         admin1: admin1 || undefined,
         admin2: admin2 || undefined,
+        country: country || undefined,
+        latitude: lat,
+        longitude: lng
+      });
+      return {
+        ...base,
+        label: exactLabel || base.label
+      };
+    }
+  } catch {
+    /* try BigDataCloud */
+  }
+  try {
+    const data = (await fetchJson(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`
+    )) as {
+      city?: string;
+      locality?: string;
+      principalSubdivision?: string;
+      countryName?: string;
+    };
+    const locality = String(data.locality || "").trim();
+    const city = String(data.city || "").trim();
+    const name = locality && city && locality.toLowerCase() !== city.toLowerCase() ? `${locality}, ${city}` : locality || city;
+    const admin1 = String(data.principalSubdivision || "").trim();
+    const country = String(data.countryName || "").trim();
+    if (name || admin1) {
+      return placeFromHit({
+        name: name || admin1,
+        admin1: admin1 || undefined,
+        admin2: city || locality || undefined,
         country: country || undefined,
         latitude: lat,
         longitude: lng

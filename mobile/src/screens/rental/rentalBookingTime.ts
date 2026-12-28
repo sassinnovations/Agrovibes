@@ -4,7 +4,7 @@ export function minutesLeft(iso?: string | null, now = getServerNow()): number |
   if (!iso) return null;
   const ms = new Date(iso).getTime() - now;
   if (!Number.isFinite(ms)) return null;
-  return Math.min(30, Math.max(0, Math.ceil(ms / 60000)));
+  return Math.min(60, Math.max(0, Math.ceil(ms / 60000)));
 }
 
 export function todayIso(): string {

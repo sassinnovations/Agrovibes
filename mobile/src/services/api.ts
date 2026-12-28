@@ -1023,6 +1023,7 @@ export async function fetchRentalListings(
       imageUrl?: string | null;
       dailyRate?: number | string | null;
       rateUnit?: string | null;
+      bookingMode?: "instant" | "request" | string | null;
       locationLabel?: string | null;
       radiusKm?: number | string | null;
       distanceKm?: number | string | null;
@@ -1045,6 +1046,7 @@ export async function fetchProviderListings(token: string) {
       imageUrl?: string | null;
       dailyRate?: number | string | null;
       rateUnit?: string | null;
+      bookingMode?: "instant" | "request" | string | null;
       createdAt: string;
     }>;
   };
@@ -1054,11 +1056,17 @@ export async function fetchProviderBookings(token: string) {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/bookings`, token)) as {
     bookings: Array<{
       id: number;
+      bookingCode?: string | null;
       listingId?: string | null;
       title: string;
       category: string;
       location: string;
       date: string;
+      time?: string | null;
+      startMinutes?: number | null;
+      endMinutes?: number | null;
+      durationHours?: number | string | null;
+      bookingMode?: string | null;
       note: string;
       status: string;
       createdAt: string;
@@ -1066,31 +1074,47 @@ export async function fetchProviderBookings(token: string) {
       customerPhone: string;
       amount?: number | string | null;
       rateUnit?: string | null;
+      holdExpiresAt?: string | null;
+      reservationExpiresAt?: string | null;
+      paymentDueAt?: string | null;
     }>;
   };
 }
 
 export type CustomerRentalBooking = {
   id: number;
+  bookingCode?: string | null;
+  checkoutGroupId?: string | null;
   listingId?: string | null;
   title: string;
   category: string;
   location: string;
   date: string;
   time?: string | null;
+  startMinutes?: number | null;
+  endMinutes?: number | null;
+  durationHours?: number | string | null;
+  bookingMode?: string | null;
   note: string;
   status: string;
   amount?: number | string | null;
   holdExpiresAt?: string | null;
+  reservationExpiresAt?: string | null;
   paymentDueAt?: string | null;
   payuTxnId?: string | null;
   confirmedAt?: string | null;
+  cancelledAt?: string | null;
   createdAt?: string | null;
 };
 
 export type RentalSlot = {
   time: string;
+  startTime?: string;
+  endTime?: string;
+  startMinutes?: number;
+  endMinutes?: number;
   available: boolean;
+  reason?: string | null;
 };
 
 export async function fetchMyRentalBookings(token: string) {
@@ -1104,7 +1128,14 @@ export async function fetchRentalSlots(token: string, listingId: string | number
   return (await fetchWithAuth(
     `${API_BASE_URL}/v1/rentals/listings/${encodeURIComponent(String(listingId))}/slots?${params.toString()}`,
     token
-  )) as { date: string; slots: RentalSlot[] };
+  )) as {
+    date: string;
+    slots: RentalSlot[];
+    bookingMode?: "instant" | "request";
+    dailyRate?: number | string | null;
+    rateUnit?: string | null;
+    reservationMinutes?: number;
+  };
 }
 
 export async function bookPublicRental(
@@ -1113,6 +1144,8 @@ export async function bookPublicRental(
     listingId: string;
     date: string;
     time?: string;
+    startTime?: string;
+    endTime?: string;
     location?: string;
     note?: string;
     title?: string;
@@ -1124,6 +1157,108 @@ export async function bookPublicRental(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   })) as { booking: CustomerRentalBooking };
+}
+
+export type CartReserveItem = {
+  listingId: string;
+  date: string;
+  startTime?: string;
+  endTime?: string;
+  startMinutes?: number;
+  endMinutes?: number;
+};
+
+export async function reserveCartCheckout(
+  token: string,
+  payload: {
+    items: CartReserveItem[];
+    location?: string;
+    note?: string;
+    method: string;
+    returnUrl: string;
+    email: string;
+    firstname?: string;
+    phone?: string;
+  }
+) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/checkout/reserve`, token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  })) as {
+    checkoutGroupId: string;
+    bookings: CustomerRentalBooking[];
+    totalAmount: number;
+    reservationExpiresAt: string;
+    reservationMinutes: number;
+    payment: {
+      txnid: string;
+      mode: "test" | "live";
+      startUrl: string;
+      amount: string;
+    } | null;
+  };
+}
+
+export async function cancelRentalBooking(token: string, bookingId: number) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/rentals/bookings/${bookingId}/cancel`, token, {
+    method: "POST"
+  })) as { booking: CustomerRentalBooking };
+}
+
+export type ProviderAvailabilityRule = {
+  id?: number;
+  weekday: number;
+  startTime: string;
+  endTime: string;
+  startMinutes?: number;
+  endMinutes?: number;
+  slotDurationMinutes: number;
+  enabled: boolean;
+};
+
+export type ProviderBlackout = {
+  id?: number;
+  startDate: string;
+  endDate: string;
+  startTime?: string | null;
+  endTime?: string | null;
+  reason: string;
+};
+
+export type ProviderListingAvailability = {
+  listingId: number;
+  bookingMode: "instant" | "request";
+  hasCustomRules?: boolean;
+  weeklyRules: ProviderAvailabilityRule[];
+  blackouts: ProviderBlackout[];
+};
+
+export async function fetchProviderListingAvailability(token: string, listingId: string | number) {
+  return (await fetchWithAuth(
+    `${API_BASE_URL}/v1/provider/listings/${encodeURIComponent(String(listingId))}/availability`,
+    token
+  )) as { availability: ProviderListingAvailability };
+}
+
+export async function saveProviderListingAvailability(
+  token: string,
+  listingId: string | number,
+  payload: {
+    bookingMode: "instant" | "request";
+    weeklyRules: ProviderAvailabilityRule[];
+    blackouts: ProviderBlackout[];
+  }
+) {
+  return (await fetchWithAuth(
+    `${API_BASE_URL}/v1/provider/listings/${encodeURIComponent(String(listingId))}/availability`,
+    token,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }
+  )) as { availability: ProviderListingAvailability };
 }
 
 export async function startBookingPayment(

@@ -12825,6 +12825,18 @@ router.post("/v1/rentals/checkout/reserve", authRequired, async (req, res) => {
       reservationMinutes: reserved.reservationMinutes,
       payment
     });
+    for (const booked of reserved.bookings || []) {
+      const slotLabel = booked.date
+        ? `${booked.date}${booked.time ? ` (${booked.time})` : ""}`
+        : booked.time || "";
+      notifyRentalUser(
+        userId,
+        "Payment required",
+        `${booked.title}${slotLabel ? ` on ${slotLabel}` : ""} is reserved. Complete payment within ${reserved.reservationMinutes} minutes to confirm.`,
+        "rental_booking_payment_due",
+        { bookingId: booked.id }
+      );
+    }
   } catch (error) {
     res.status(error.status || 500).json({
       message: error.message || "Could not reserve slots for checkout",
@@ -12868,12 +12880,14 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
     const listingId = String(req.body?.listingId || "").trim().slice(0, 80);
     const location = String(req.body?.location || "").trim().slice(0, 80);
     const bookingDate = String(req.body?.date || req.body?.bookingDate || "").trim().slice(0, 40);
-    const bookingTime = String(req.body?.time || req.body?.bookingTime || "").trim().slice(0, 20);
+    const startTime = String(req.body?.startTime || "").trim().slice(0, 20);
+    const endTime = String(req.body?.endTime || "").trim().slice(0, 20);
+    const bookingTime = String(req.body?.time || req.body?.bookingTime || startTime || "").trim().slice(0, 20);
     const note = String(req.body?.note || "").trim().slice(0, 500);
     await ensureProviderListingsTable();
     await ensureRentalBookingsTable();
 
-    // Book Now engine: listing + date + time → held slot + provider notify.
+    // Book Now engine: listing + date + time range → held slot + provider notify.
     if (listingId && bookingTime) {
       try {
         const created = await createHeldBooking(query, {
@@ -12882,20 +12896,23 @@ router.post("/v1/rentals/bookings", authRequired, async (req, res) => {
           location,
           bookingDate,
           bookingTime,
+          startTime,
+          endTime,
           note
         });
+        const slotSummary = created.booking?.time || bookingTime;
         res.status(201).json({ booking: created.booking });
         notifyRentalUser(
           userId,
           "Booking requested",
-          `Your request for ${created.listingTitle} on ${bookingDate} at ${bookingTime} was sent to the provider.`,
+          `Your request for ${created.listingTitle} on ${bookingDate} (${slotSummary}) was sent to the provider.`,
           "rental_booking_requested"
         );
         if (created.providerUserId > 0) {
           notifyRentalUser(
             created.providerUserId,
             "New booking request",
-            `${created.listingTitle} requested for ${bookingDate} at ${bookingTime}. Approve or reject in provider bookings.`,
+            `${created.listingTitle} requested for ${bookingDate} (${slotSummary}). Approve or reject in provider bookings.`,
             "rental_booking_created",
             { bookingId: created.booking?.id }
           );

@@ -236,6 +236,7 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
   const prevAppActiveRef = useRef(appIsActive);
   const reverseReqIdRef = useRef(0);
   const hasResolvedAddressRef = useRef(false);
+  const hasGoogleAddressRef = useRef(false);
   const reverseAttemptKeyRef = useRef("");
 
   coordsRef.current = { lat, lng };
@@ -261,10 +262,18 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
           );
         }
         const { lat: curLat, lng: curLng } = coordsRef.current;
-        if (nextKey && !prevKey && curLat != null && curLng != null && !manualOverrideRef.current && !hasResolvedAddressRef.current) {
+        if (
+          nextKey &&
+          !prevKey &&
+          curLat != null &&
+          curLng != null &&
+          !manualOverrideRef.current &&
+          !hasGoogleAddressRef.current
+        ) {
           const exactLabel = await reverseGeocodeExactLabel(curLat, curLng, nextKey).catch(() => null);
           if (!active || !exactLabel || manualOverrideRef.current) return;
           hasResolvedAddressRef.current = true;
+          hasGoogleAddressRef.current = true;
           reverseAttemptKeyRef.current = `${curLat.toFixed(3)},${curLng.toFixed(3)}:true`;
           setLabel(exactLabel);
           void writeRentalPlace({ label: exactLabel, lat: curLat, lng: curLng }).catch(() => {});
@@ -342,6 +351,7 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
       if (bridgeAddress) {
         ++reverseReqIdRef.current;
         hasResolvedAddressRef.current = true;
+        hasGoogleAddressRef.current = true;
         reverseAttemptKeyRef.current = `${nextLat.toFixed(3)},${nextLng.toFixed(3)}:true`;
         setLabel(bridgeAddress);
         void writeRentalPlace({ label: bridgeAddress, lat: nextLat, lng: nextLng }).catch(() => {});
@@ -381,6 +391,7 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
         const resolvedLabel = exactLabel || fallbackLabel;
         if (reqId === reverseReqIdRef.current) {
           hasResolvedAddressRef.current = Boolean(exactLabel);
+          if (exactLabel && key) hasGoogleAddressRef.current = true;
           setLabel(resolvedLabel);
           void writeRentalPlace({ label: resolvedLabel, lat: nextLat, lng: nextLng }).catch(() => {});
         }
@@ -446,6 +457,7 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
         gotExactRef.current = false;
         bestAccuracyRef.current = null;
         hasResolvedAddressRef.current = false;
+        hasGoogleAddressRef.current = false;
         reverseAttemptKeyRef.current = "";
         coordsRef.current = { lat: null, lng: null };
         setLat(null);
@@ -568,13 +580,16 @@ export function useRentalAutoLocation(isFocused: boolean, token?: string | null)
     [applyDetectedCoords, armDetectWatchdog, clearWebWatch, handleGeoError]
   );
 
-  // Trigger fresh current-location detection whenever user opens/focuses Rentals.
+  // Trigger fresh current-location detection whenever user opens/focuses Rentals,
+  // unless they explicitly selected a manual map area during this session.
   useEffect(() => {
     if (!isFocused) {
       clearWebWatch();
       return;
     }
-    void startDetection(true);
+    if (!manualOverrideRef.current) {
+      void startDetection(true);
+    }
     return () => {
       clearWebWatch();
     };

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { fetchMapsConfig } from "../../api/places";
 import { useAuth } from "../../auth/AuthContext";
 import {
   bookingStatusLabel,
@@ -93,30 +94,45 @@ export function RentalsPortalPage() {
       return;
     }
     let active = true;
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const nextLat = position.coords.latitude;
-        const nextLng = position.coords.longitude;
-        if (active && !locationManuallyChanged.current) {
-          setLocation("Current location");
-          setLat(nextLat);
-          setLng(nextLng);
-          writeRentalPlace({ label: "Current location", lat: nextLat, lng: nextLng });
-        }
-        void reverseGeocodeLocation(nextLat, nextLng).then((label) => {
+    const handlePos = (position: GeolocationPosition) => {
+      const nextLat = position.coords.latitude;
+      const nextLng = position.coords.longitude;
+      if (active && !locationManuallyChanged.current) {
+        setLocation("Current location");
+        setLat(nextLat);
+        setLng(nextLng);
+        writeRentalPlace({ label: "Current location", lat: nextLat, lng: nextLng });
+      }
+      void fetchMapsConfig(token)
+        .catch(() => ({ key: "" }))
+        .then((cfg) => reverseGeocodeLocation(nextLat, nextLng, cfg?.key))
+        .then((label) => {
           if (!active || locationManuallyChanged.current) return;
           setLocation(label);
           setLat(nextLat);
           setLng(nextLng);
           writeRentalPlace({ label, lat: nextLat, lng: nextLng });
         });
-      },
-      () => {
-        if (active && !locationManuallyChanged.current && !savedPlace?.label && !user?.locationLabel?.trim()) {
-          setLocation("Location unavailable — choose an area");
+    };
+    const handleFail = () => {
+      if (active && !locationManuallyChanged.current && !savedPlace?.label && !user?.locationLabel?.trim()) {
+        setLocation("Location unavailable — choose an area");
+      }
+    };
+    navigator.geolocation.getCurrentPosition(
+      handlePos,
+      (err) => {
+        if (err.code === 1) {
+          handleFail();
+          return;
         }
+        navigator.geolocation.getCurrentPosition(handlePos, handleFail, {
+          enableHighAccuracy: false,
+          timeout: 8000,
+          maximumAge: 60000
+        });
       },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 120000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
     return () => { active = false; };
   // Read saved/profile values once when the Rentals page opens; current location takes priority when available.

@@ -69,6 +69,7 @@ export type ProviderListingRecord = {
   imageUri?: string;
   dailyRate?: number;
   rateUnit?: string;
+  bookingMode?: "instant" | "request";
   rcNumber?: string;
   /** Set when this phone copy has not been inserted into provider_listings. */
   serverError?: string;
@@ -570,6 +571,7 @@ export async function syncProviderListingsFromApi(token?: string | null): Promis
         : imageById.get(String(row.id)) || imageByTitle.get(row.title),
       dailyRate: listingAmount(row.dailyRate),
       rateUnit: row.rateUnit || undefined,
+      bookingMode: row.bookingMode === "instant" ? "instant" : "request",
       rcNumber: row.rcNumber || rcById.get(String(row.id)) || rcByTitle.get(row.title),
       createdAt: row.createdAt
     }));

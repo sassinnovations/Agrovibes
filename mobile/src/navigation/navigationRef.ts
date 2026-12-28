@@ -71,19 +71,21 @@ export function navigateToUserSearch() {
 export function navigateToRentalCategory(
   categoryId: string,
   location: string,
-  near?: { lat?: number | null; lng?: number | null; sub?: string; focusListingId?: string }
+  near?: { lat?: number | null; lng?: number | null; sub?: string; focusListingId?: string; autoBook?: boolean }
 ) {
   if (!navigationRef.isReady()) return;
   const lat = near?.lat == null ? NaN : Number(near.lat);
   const lng = near?.lng == null ? NaN : Number(near.lng);
   const sub = String(near?.sub || "").trim();
   const focusListingId = String(near?.focusListingId || "").trim();
+  const autoBook = Boolean(near?.autoBook);
   const params = {
     categoryId,
     location,
     ...(Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : {}),
     ...(sub ? { sub } : {}),
-    ...(focusListingId ? { focusListingId } : {})
+    ...(focusListingId ? { focusListingId } : {}),
+    ...(autoBook ? { autoBook } : {})
   };
   const root = navigationRef.getRootState();
   const current = root?.routes?.[root.index ?? 0];

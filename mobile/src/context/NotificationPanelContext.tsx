@@ -17,7 +17,8 @@ import {
   markSocialNotificationRead,
   removeFollower,
   respondToFollowRequest,
-  sendFollowRequest
+  sendFollowRequest,
+  type CustomerRentalBooking
 } from "../services/api";
 import {
   getLocalRelationshipMapByNames,
@@ -39,7 +40,8 @@ import { SwipeActionsRow, type SwipeAction } from "../components/SwipeActionsRow
 import { StoryRingAvatar } from "../components/StoryRingAvatar";
 import { useLanguage } from "../localization/LanguageContext";
 import { navigateToJoinLive, navigateToMyProfile, navigateToPublicProfile, navigateToRentalCart, navigateToWeather, navigationRef } from "../navigation/navigationRef";
-import { minutesLeft, parseRentalNotificationPayload } from "../screens/rental/rentalBookingTime";
+import { isoToDisplayDate, minutesLeft, parseRentalNotificationPayload } from "../screens/rental/rentalBookingTime";
+import { getRentalCart, subscribeRentalCart, type RentalCartLine } from "../screens/rental/rentalCart";
 import { getServerNow } from "../services/serverClock";
 import {
   hasSharedPostViewerListener,
@@ -118,6 +120,9 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   const [dismissedReady, setDismissedReady] = useState(false);
   const [bookingStatuses, setBookingStatuses] = useState<Record<number, string>>({});
   const [paymentDueAt, setPaymentDueAt] = useState<Record<number, string | null>>({});
+  const [rentalBookings, setRentalBookings] = useState<CustomerRentalBooking[]>([]);
+  const [cartPaymentLines, setCartPaymentLines] = useState<RentalCartLine[]>([]);
+  const [cartUpdatedAt, setCartUpdatedAt] = useState<string>(() => new Date().toISOString());
   const [bookingClock, setBookingClock] = useState(getServerNow);
 
   const viewerUserId = useMemo(() => {
@@ -230,7 +235,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
       setNewFollows((prev) => filterOutNotificationEntry(prev, entry));
 
       const entryId = notificationEntryId(entry);
-      if (entryId) void persistDismissedId(entryId);
+      if (entryId && entryId !== "rental-cart-pending") void persistDismissedId(entryId);
 
       if (entry?.isLocal) {
         const id = String(entry.id);
@@ -520,10 +525,22 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     weatherAlerts: []
   };
 
+  const activePayableBookings = useMemo(
+    () =>
+      rentalBookings.filter((b) => {
+        const s = String(b.status || "").toLowerCase();
+        if (s !== "reserved" && s !== "payment_pending") return false;
+        const left = minutesLeft(b.reservationExpiresAt || b.paymentDueAt, bookingClock);
+        return left == null || left > 0;
+      }),
+    [bookingClock, rentalBookings]
+  );
+
   const notificationUnreadCount = useMemo(() => {
     if (sheetOpen) return 0;
-    return Math.max(0, serverUnreadCount);
-  }, [serverUnreadCount, sheetOpen]);
+    const unpaidAlerts = activePayableBookings.length + (cartPaymentLines.length > 0 ? 1 : 0);
+    return Math.max(serverUnreadCount, unpaidAlerts);
+  }, [activePayableBookings.length, cartPaymentLines.length, serverUnreadCount, sheetOpen]);
 
   const markPanelSeen = useCallback(async () => {
     setServerUnreadCount(0);
@@ -537,11 +554,39 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     }
   }, [persistLastSeenMs, token]);
 
+  const refreshRentalBookings = useCallback(() => {
+    if (!token) {
+      setBookingStatuses({});
+      setPaymentDueAt({});
+      setRentalBookings([]);
+      return;
+    }
+    setBookingClock(getServerNow());
+    void fetchMyRentalBookings(token)
+      .then(({ bookings }) => {
+        setBookingClock(getServerNow());
+        const list = bookings || [];
+        const nextStatuses: Record<number, string> = {};
+        const nextDue: Record<number, string | null> = {};
+        for (const b of list) {
+          const id = Number(b.id);
+          if (!Number.isFinite(id) || id <= 0) continue;
+          nextStatuses[id] = String(b.status || "").toLowerCase();
+          nextDue[id] = b.reservationExpiresAt || b.paymentDueAt || null;
+        }
+        setBookingStatuses(nextStatuses);
+        setPaymentDueAt(nextDue);
+        setRentalBookings(list);
+      })
+      .catch(() => {});
+  }, [token]);
+
   useEffect(() => {
     return onNotificationSync((payload) => {
       if (typeof payload.unreadCount === "number" && Number.isFinite(payload.unreadCount)) {
         setServerUnreadCount(sheetOpenRef.current ? 0 : Math.max(0, payload.unreadCount));
         void loadNotifications({ enrich: sheetOpenRef.current });
+        refreshRentalBookings();
         return;
       }
       if (payload.unreadDelta) {
@@ -556,8 +601,9 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
         }
       }
       void loadNotifications({ enrich: sheetOpenRef.current });
+      refreshRentalBookings();
     });
-  }, [loadNotifications, markPanelSeen]);
+  }, [loadNotifications, markPanelSeen, refreshRentalBookings]);
 
   const openNotificationSheet = useCallback(() => {
     setFollowRequestsExpanded(false);
@@ -599,36 +645,40 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   }, [sheetOpen]);
 
   useEffect(() => {
-    if (!sheetOpen || !token) return;
     let active = true;
-    const refreshBookings = () => {
-      setBookingClock(getServerNow());
-      void fetchMyRentalBookings(token)
-        .then(({ bookings }) => {
-          if (!active) return;
-          setBookingClock(getServerNow());
-          const nextStatuses: Record<number, string> = {};
-          const nextDue: Record<number, string | null> = {};
-          for (const b of bookings || []) {
-            const id = Number(b.id);
-            if (!Number.isFinite(id) || id <= 0) continue;
-            nextStatuses[id] = String(b.status || "").toLowerCase();
-            nextDue[id] = b.paymentDueAt || null;
-          }
-          setBookingStatuses(nextStatuses);
-          setPaymentDueAt(nextDue);
-        })
-        .catch(() => {});
-    };
-    refreshBookings();
-    const pollTimer = setInterval(refreshBookings, 10_000);
-    const clockTimer = setInterval(() => setBookingClock(getServerNow()), 15_000);
+    void getRentalCart()
+      .then((lines) => {
+        if (active) setCartPaymentLines(lines);
+      })
+      .catch(() => {});
+    const unsubCart = subscribeRentalCart((lines) => {
+      setCartPaymentLines(lines);
+      setCartUpdatedAt(new Date().toISOString());
+    });
     return () => {
       active = false;
+      unsubCart();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setRentalBookings([]);
+      return;
+    }
+    refreshRentalBookings();
+  }, [appIsActive, refreshRentalBookings, token]);
+
+  useEffect(() => {
+    if (!sheetOpen || !token) return;
+    refreshRentalBookings();
+    const pollTimer = setInterval(refreshRentalBookings, 10_000);
+    const clockTimer = setInterval(() => setBookingClock(getServerNow()), 15_000);
+    return () => {
       clearInterval(pollTimer);
       clearInterval(clockTimer);
     };
-  }, [sheetOpen, token]);
+  }, [refreshRentalBookings, sheetOpen, token]);
 
   useEffect(() => {
     registerNotificationSheetBackHandler(() => {
@@ -1022,6 +1072,18 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   const paymentNoticeState = useCallback(
     (kind: string, n?: any) => {
       const k = String(kind || "").toLowerCase();
+      if (k === "rental_cart_payment") {
+        const hasCart = cartPaymentLines.length > 0;
+        return {
+          isPaymentDue: true,
+          bookingId: null as number | null,
+          canPay: hasCart,
+          paymentExpired: false,
+          paymentAlreadyComplete: false,
+          paymentNoLongerDue: !hasCart,
+          minsLeft: null as number | null
+        };
+      }
       const parsed = parseRentalNotificationPayload(String(n?.commentExcerpt || ""));
       const note = parsed.message.toLowerCase();
       const isPaymentDue = k === "rental_booking_payment_due" || note.includes("complete payment within");
@@ -1046,14 +1108,15 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
         : Number.isFinite(noticeTime)
           ? noticeTime + 30 * 60 * 1000
           : null;
+      const isPayableStatus = paymentStatus === "payment_pending" || paymentStatus === "reserved";
       const paymentExpired =
         paymentStatus === "expired" ||
-        (paymentStatus === "payment_pending" && paymentDeadline != null && paymentDeadline <= bookingClock) ||
+        (isPayableStatus && paymentDeadline != null && paymentDeadline <= bookingClock) ||
         (!paymentStatus && paymentDeadline != null && paymentDeadline <= bookingClock);
       const paymentAlreadyComplete = ["confirmed", "completed", "paid"].includes(paymentStatus);
       const paymentNoLongerDue =
         Boolean(paymentStatus) &&
-        paymentStatus !== "payment_pending" &&
+        !isPayableStatus &&
         !paymentExpired &&
         !paymentAlreadyComplete;
       const canPay = !paymentExpired && !paymentAlreadyComplete && !paymentNoLongerDue;
@@ -1069,13 +1132,14 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
         minsLeft
       };
     },
-    [bookingClock, bookingStatuses, paymentDueAt]
+    [bookingClock, bookingStatuses, cartPaymentLines.length, paymentDueAt]
   );
 
   const isRentalKind = useCallback((kind: string, n?: any) => {
     const k = String(kind || "").toLowerCase();
     const note = extractRentalMessageText(String(n?.commentExcerpt || ""));
     return (
+      k === "rental_cart_payment" ||
       k.startsWith("rental_") ||
       k.includes("listing") ||
       k.includes("booking") ||
@@ -1185,10 +1249,13 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
   const liveStartLabel = (n: any) => {
     const type = String(n?.type || "");
     const note = extractRentalMessageText(String(n.commentExcerpt || ""));
+    if (type === "rental_cart_payment") {
+      return note || "Complete your rental payment in Cart to confirm your selected time slot.";
+    }
     const payState = paymentNoticeState(type, n);
     if (payState.isPaymentDue) {
       if (payState.paymentExpired) {
-        return "Payment time expired. The 30-minute window to pay for this booking has ended.";
+        return "Payment window ended. This slot reservation has expired.";
       }
       if (payState.paymentAlreadyComplete) {
         return "Payment received. This booking is confirmed.";
@@ -1242,6 +1309,62 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
 
   const notificationItems = useMemo(() => {
     const items: Array<{ kind: string; createdAt: string; entry: any; key: string }> = [];
+    if (cartPaymentLines.length > 0) {
+      const total = cartPaymentLines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+      const first = cartPaymentLines[0];
+      const slotBits = [
+        first?.date ? isoToDisplayDate(first.date) : "",
+        first?.startTime ? (first.endTime ? `${first.startTime} - ${first.endTime}` : first.startTime) : ""
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const cartMsg =
+        cartPaymentLines.length === 1
+          ? `Complete payment for ${first.title}${slotBits ? ` (${slotBits})` : ""} · ₹${Math.round(total).toLocaleString("en-IN")}.`
+          : `Complete payment for ${cartPaymentLines.length} rental items in checkout · ₹${Math.round(total).toLocaleString("en-IN")}.`;
+      items.push({
+        kind: "rental_cart_payment",
+        createdAt: cartUpdatedAt,
+        key: "rental-cart-pending",
+        entry: {
+          id: "rental-cart-pending",
+          type: "rental_cart_payment",
+          isLocal: true,
+          createdAt: cartUpdatedAt,
+          commentExcerpt: cartMsg
+        }
+      });
+    }
+    const existingPaymentDueBookingIds = new Set<number>();
+    for (const n of liveStarts) {
+      const parsed = parseRentalNotificationPayload(String(n?.commentExcerpt || ""));
+      if (parsed.bookingId) existingPaymentDueBookingIds.add(parsed.bookingId);
+    }
+    for (const b of activePayableBookings) {
+      const bId = Number(b.id);
+      if (!Number.isFinite(bId) || bId <= 0 || existingPaymentDueBookingIds.has(bId)) continue;
+      const slotBits = [
+        b.date ? isoToDisplayDate(b.date) : "",
+        b.time || ""
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const message = `Payment due for ${b.title}${slotBits ? ` (${slotBits})` : ""}. Tap Pay now to confirm.`;
+      const createdAt = b.createdAt || cartUpdatedAt;
+      items.push({
+        kind: "rental_booking_payment_due",
+        createdAt,
+        key: `rental-due-${bId}`,
+        entry: {
+          id: `rental-due-${bId}`,
+          type: "rental_booking_payment_due",
+          isLocal: true,
+          bookingId: bId,
+          createdAt,
+          commentExcerpt: JSON.stringify({ kind: "rental_booking", bookingId: bId, message })
+        }
+      });
+    }
     for (const n of pending) items.push({ kind: "pending", createdAt: n.createdAt || "", entry: n, key: `pending-${String(n.id)}` });
     for (const n of followBackQueue) {
       const key = n.actorId ? `id:${n.actorId}` : `name:${String(n.actorName || "").toLowerCase()}`;
@@ -1273,7 +1396,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     }
     items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
     return items;
-  }, [accepted, declined, followBackQueue, liveStarts, newFollows, pending, postComments, postLikes]);
+  }, [accepted, activePayableBookings, cartPaymentLines, cartUpdatedAt, declined, followBackQueue, liveStarts, newFollows, pending, postComments, postLikes]);
 
   const pendingRequestItems = useMemo(
     () => notificationItems.filter((item) => item.kind === "pending"),
@@ -1434,6 +1557,7 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
     if (kind === "provider_kyc_rejected") return "close";
     if (kind === "provider_kyc_submitted") return "document-text";
     if (kind.startsWith("live")) return "radio";
+    if (kind === "rental_cart_payment" || kind === "rental_booking_payment_due") return "card-outline";
     if (kind.startsWith("rental_") || kind.includes("listing") || kind.includes("booking")) return "construct";
     return "heart";
   }, []);
@@ -1491,6 +1615,11 @@ export function NotificationPanelProvider({ children }: { children: React.ReactN
       if (kind === "provider_kyc_submitted") {
         closeNotificationSheet();
         if (navigationRef.isReady()) navigationRef.navigate("Main", { screen: "Profile" });
+        return;
+      }
+      if (kind === "rental_cart_payment") {
+        closeNotificationSheet();
+        navigateToRentalCart();
         return;
       }
       if (isRentalKind(kind, n)) {
