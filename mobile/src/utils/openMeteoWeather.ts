@@ -537,18 +537,22 @@ async function resolvePlace(params?: { q?: string; lat?: number; lng?: number })
 
 export async function loadOpenMeteoWeather(params?: { q?: string; lat?: number; lng?: number }): Promise<WeatherReport> {
   const place = await resolvePlace(params);
-  const search = new URLSearchParams({
-    latitude: String(place.lat),
-    longitude: String(place.lng),
-    current: "temperature_2m,weather_code,precipitation,cloud_cover,is_day",
-    hourly: "precipitation_probability,weather_code,temperature_2m,apparent_temperature,is_day",
-    daily:
-      "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max",
-    forecast_days: "5",
-    past_days: "1",
-    timezone: "auto"
-  });
-  const data = (await fetchJson(`https://api.open-meteo.com/v1/forecast?${search.toString()}`)) as {
+  const query = [
+    ["latitude", String(place.lat)],
+    ["longitude", String(place.lng)],
+    ["current", "temperature_2m,weather_code,precipitation,cloud_cover,is_day"],
+    ["hourly", "precipitation_probability,weather_code,temperature_2m,apparent_temperature,is_day"],
+    [
+      "daily",
+      "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max"
+    ],
+    ["forecast_days", "5"],
+    ["past_days", "1"],
+    ["timezone", "auto"]
+  ]
+    .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+    .join("&");
+  const data = (await fetchJson(`https://api.open-meteo.com/v1/forecast?${query}`)) as {
     timezone?: string;
     current?: {
       time?: string;
