@@ -11078,7 +11078,7 @@ router.get("/v1/payments/payu/start/:token", async (req, res) => {
       surl: callback,
       furl: callback,
       hash,
-      pg: method?.pg || "",
+      // Hosted checkout restricts methods with enforce_paymethod only; pg is for merchant-hosted checkout.
       enforce_paymethod: method?.enforce || ""
     };
     const escapeAttr = (value) =>

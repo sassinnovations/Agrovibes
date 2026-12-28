@@ -1,10 +1,10 @@
 const crypto = require("crypto");
 
 const METHODS = {
-  upi: { pg: "UPI", enforce: "upi" },
-  card: { pg: "CC", enforce: "creditcard|debitcard" },
-  netbanking: { pg: "NB", enforce: "netbanking" },
-  wallet: { pg: "CASH", enforce: "cashcard" }
+  upi: { enforce: "upi" },
+  card: { enforce: "creditcard|debitcard" },
+  netbanking: { enforce: "netbanking" },
+  wallet: { enforce: "cashcard" }
 };
 
 /** Strip whitespace, quotes, and non-printable chars from Railway/env values. */
