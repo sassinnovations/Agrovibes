@@ -22,6 +22,13 @@ test("farm equipment accepts a bill or an owner declaration", () => {
   const files = { equipment_photo: 1 };
   assert.deepEqual(missingProofs(requirements, {}, files), ["Purchase invoice or owner self-declaration"]);
   assert.deepEqual(missingProofs(requirements, { owner_declaration: "I own this pump." }, files), []);
+  assert.equal(requirements.items.find((item) => item.id === "purchase_bill")?.accept, "document");
+  assert.equal(requirements.items.find((item) => item.id === "warranty_card")?.accept, "document");
+});
+
+test("land records are collected as documents", () => {
+  const requirements = requirementsFor("Land", "Rental", "5 acre farm");
+  assert.equal(requirements.items.find((item) => item.id === "land_record")?.accept, "document");
 });
 
 test("tractor titles map to machinery proofs", () => {

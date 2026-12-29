@@ -1089,12 +1089,24 @@ async function surepassFirst(paths, body) {
   return last;
 }
 
+function padDatePart(value) {
+  return String(value).padStart(2, "0");
+}
+
+function validIsoDate(year, month, day) {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return "";
+  return `${String(y).padStart(4, "0")}-${padDatePart(m)}-${padDatePart(d)}`;
+}
+
 function parseIsoDate(value) {
   const text = String(value || "").trim();
-  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-  const dmy = text.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);
-  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  const iso = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (iso) return validIsoDate(iso[1], iso[2], iso[3]);
+  const dmy = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (dmy) return validIsoDate(dmy[3], dmy[2], dmy[1]);
   return "";
 }
 
@@ -1123,10 +1135,18 @@ function vehicleClassMatches(requested, classes) {
   const want = String(requested || "").trim().toUpperCase();
   if (!want || !classes.length) return true;
   const text = classes.join(" ").toUpperCase();
-  if (want === "TRACTOR") return /TRACTOR|TR\b|LMV-TR/.test(text);
-  if (want === "HMV") return /HMV|TRANS|HTV|HEAVY/.test(text);
-  if (want === "LMV") return /LMV|MCWG|LIGHT/.test(text);
+  if (want === "TRACTOR") return /TRACTOR|TRCTOR|\bTR\b|LMV-TR|LMVTR/.test(text);
+  if (want === "HMV" || want.includes("HMV") || want === "TRANS" || want.includes("TRAILER")) {
+    return /HMV|TRANS|HTV|HEAVY|TRAILER/.test(text);
+  }
+  if (want === "LMV") return /LMV|LIGHT MOTOR|LIGHT/.test(text);
   return text.includes(want);
+}
+
+function dobForSurepass(isoDate) {
+  const [year, month, day] = String(isoDate || "").split("-");
+  if (!year || !month || !day) return "";
+  return `${day}/${month}/${year}`;
 }
 
 async function verifyDrivingLicense(dlNumber, dob, vehicleClass) {
@@ -1143,21 +1163,42 @@ async function verifyDrivingLicense(dlNumber, dob, vehicleClass) {
   if (!surepassToken()) {
     throw providerError("Driving license verification is not configured. Add SUREPASS_TOKEN.", 503);
   }
-  const result = await surepassFirst(
-    ["/api/v1/driving-license/driving-license", "/api/v1/driving-license"],
-    { id_number: idNumber, dob: birth }
-  );
+  const formattedId = String(dlNumber || "")
+    .toUpperCase()
+    .replace(/\s+/g, "")
+    .replace(/[^A-Z0-9/-]/g, "");
+  const attempts = [
+    { id_number: idNumber, dob: birth },
+    { id_number: idNumber, dob: dobForSurepass(birth) }
+  ];
+  if (formattedId && formattedId !== idNumber) {
+    attempts.push({ id_number: formattedId, dob: birth });
+  }
+  let result = null;
+  for (const body of attempts) {
+    result = await surepassFirst(["/api/v1/driving-license/driving-license", "/api/v1/driving-license"], body);
+    if (result?.response?.ok && result?.payload?.success !== false) break;
+    const message = String(result?.payload?.message || result?.payload?.data?.remarks || "");
+    if (/scope|not valid for this api|not configured|token/i.test(message)) break;
+  }
   const data = surepassData(result?.payload);
   if (!result?.response?.ok || result?.payload?.success === false) {
-    throw surepassFailure(result?.payload, "Driving license could not be verified.", result?.response);
+    throw surepassFailure(result?.payload, "Driving license could not be verified. Check the license number and the date of birth printed on it.", result?.response);
   }
-  const expiry = parseIsoDate(data.doe || data.expiry_date || data.valid_till || data.transport_doe || data.non_transport_doe);
+  const expiry = parseIsoDate(
+    data.doe || data.expiry_date || data.valid_till || data.transport_doe || data.non_transport_doe || data.valid_upto
+  );
   if (expiry && dateIsPast(expiry)) {
     throw providerError("This driving license has expired.", 422);
   }
+  const status = String(data.license_status || data.status || data.dl_status || "").trim();
+  if (status && /expired|inactive|suspend|cancel|invalid/i.test(status) && !/active|valid/i.test(status)) {
+    throw providerError(`This driving license is ${status}.`, 422);
+  }
   const classes = classList(data);
   if (!vehicleClassMatches(vehicleClass, classes)) {
-    throw providerError(`This driving license does not include the ${vehicleClass} vehicle class.`, 422);
+    const shown = classes.length ? ` Found: ${classes.join(", ")}.` : "";
+    throw providerError(`This driving license does not include the ${vehicleClass} vehicle class.${shown}`, 422);
   }
   return {
     dlNumber: idNumber,
@@ -1331,6 +1372,7 @@ module.exports = {
   verifyPanNumber,
   verifyBankAccount,
   verifyVehicleRc,
+  parseIsoDate,
   verifyDrivingLicense,
   verifyGstin,
   verifyUdyam,

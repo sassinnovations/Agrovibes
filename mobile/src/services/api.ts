@@ -1354,7 +1354,7 @@ export type ListingProofItem = {
   kind: "text" | "date" | "file" | "kyc" | "select" | "textarea";
   required?: boolean;
   verify?: "rc" | "dl" | "gstin" | "udyam" | "fssai";
-  accept?: "image" | "image_or_pdf";
+  accept?: "image" | "image_or_pdf" | "document";
   options?: string[];
   group?: string;
 };

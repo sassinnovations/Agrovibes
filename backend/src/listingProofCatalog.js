@@ -44,10 +44,10 @@ const CATEGORIES = [
     aliases: ["farm equipment", "equipment", "pump", "sprayer", "drill", "hand tool"],
     items: [
       { id: "equipment_photo", label: "Live equipment photo", kind: "file", required: true, accept: "image" },
-      { id: "purchase_bill", label: "Purchase invoice or bill", kind: "file", required: false, accept: "image_or_pdf", group: "ownership" },
+      { id: "purchase_bill", label: "Purchase invoice or bill (PDF or photo of the bill)", kind: "file", required: false, accept: "document", group: "ownership" },
       { id: "owner_declaration", label: "Owner self-declaration", kind: "textarea", required: false, group: "ownership" },
-      { id: "warranty_card", label: "Brand warranty card", kind: "file", required: false, accept: "image_or_pdf" },
-      { id: "subsidy_bill", label: "Govt subsidy bill", kind: "file", required: false, accept: "image_or_pdf" }
+      { id: "warranty_card", label: "Brand warranty card (PDF or photo of the card)", kind: "file", required: false, accept: "document" },
+      { id: "subsidy_bill", label: "Govt subsidy bill (PDF or photo of the bill)", kind: "file", required: false, accept: "document" }
     ],
     groups: [{ id: "ownership", label: "Purchase invoice or owner self-declaration", required: true }]
   },
@@ -70,7 +70,7 @@ const CATEGORIES = [
     title: "Land",
     aliases: ["land"],
     items: [
-      { id: "land_record", label: "Land record (Pahani, 7-12, Pattadar Passbook, or Adangal)", kind: "file", required: true, accept: "image_or_pdf" },
+      { id: "land_record", label: "Land record PDF or photo of Pahani, 7-12, Pattadar Passbook, or Adangal", kind: "file", required: true, accept: "document" },
       { id: "survey_no", label: "Survey number", kind: "text", required: true },
       { id: "acres", label: "Acres", kind: "text", required: true },
       { id: "owner_name", label: "Owner name as on the land record", kind: "text", required: true },

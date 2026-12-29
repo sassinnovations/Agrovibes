@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED } from "../../../theme/appColors";
 import {
   fetchListingProofRequirements,
@@ -51,9 +52,11 @@ type Props = {
   draft: ListingProofDraft;
   onChange: (draft: ListingProofDraft) => void;
   onRequirements?: (requirements: ListingProofRequirements | null) => void;
+  listingPhotoName?: string;
+  listingPhotoUri?: string;
 };
 
-export function ListingProofFields({ token, category, channel, title, draft, onChange, onRequirements }: Props) {
+export function ListingProofFields({ token, category, channel, title, draft, onChange, onRequirements, listingPhotoName, listingPhotoUri }: Props) {
   const [requirements, setRequirements] = useState<ListingProofRequirements | null>(null);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -82,13 +85,18 @@ export function ListingProofFields({ token, category, channel, title, draft, onC
   };
 
   const verify = async (id: string, kind: string) => {
+    const dob = draft.fields.operator_dl_dob || draft.fields.dl_dob;
+    if (kind === "dl" && !String(dob || "").trim()) {
+      setError("Enter the date of birth on the driving license before verifying.");
+      return;
+    }
     setBusyId(id);
     setError("");
     try {
       await verifyListingProof(token, {
         kind,
         idNumber: draft.fields[id] || "",
-        dob: draft.fields.operator_dl_dob || draft.fields.dl_dob,
+        dob,
         vehicleClass: draft.fields.vehicle_class
       });
       onChange({ ...draft, checks: { ...draft.checks, [id]: "verified" } });
@@ -99,7 +107,41 @@ export function ListingProofFields({ token, category, channel, title, draft, onC
     }
   };
 
-  const pickFile = async (id: string) => {
+  const isDocumentField = (id: string, accept?: string) =>
+    accept === "document" || ["land_record", "purchase_bill", "warranty_card", "subsidy_bill"].includes(id);
+
+  const savePickedFile = async (id: string, uri: string, filename: string, mime: string, accept?: string) => {
+    if (isDocumentField(id, accept) && ((listingPhotoUri && uri === listingPhotoUri) || (listingPhotoName && filename === listingPhotoName))) {
+      setError("Upload the document itself, not the listing photo.");
+      return;
+    }
+    setBusyId(id);
+    setError("");
+    try {
+      const saved = await uploadListingProofFile(token, uri, filename, mime);
+      onChange({
+        ...draft,
+        files: { ...draft.files, [id]: saved.file.id },
+        fileNames: { ...draft.fileNames, [id]: saved.file.filename }
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The proof file could not be uploaded.");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const pickFile = async (id: string, accept?: string) => {
+    if (isDocumentField(id, accept) || accept === "image_or_pdf") {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+        copyToCacheDirectory: true
+      });
+      const asset = picked.canceled ? null : picked.assets?.[0];
+      if (!asset?.uri) return;
+      await savePickedFile(id, asset.uri, asset.name || `${id}.pdf`, asset.mimeType || "application/pdf", accept);
+      return;
+    }
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
       setError("Allow photo access to upload this proof.");
@@ -111,20 +153,7 @@ export function ListingProofFields({ token, category, channel, title, draft, onC
     });
     const asset = result.canceled ? null : result.assets?.[0];
     if (!asset?.uri) return;
-    setBusyId(id);
-    setError("");
-    try {
-      const saved = await uploadListingProofFile(token, asset.uri, asset.fileName || `${id}.jpg`, asset.mimeType || "image/jpeg");
-      onChange({
-        ...draft,
-        files: { ...draft.files, [id]: saved.file.id },
-        fileNames: { ...draft.fileNames, [id]: saved.file.filename }
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The proof photo could not be uploaded.");
-    } finally {
-      setBusyId("");
-    }
+    await savePickedFile(id, asset.uri, asset.fileName || `${id}.jpg`, asset.mimeType || "image/jpeg", accept);
   };
 
   return (
@@ -143,13 +172,15 @@ export function ListingProofFields({ token, category, channel, title, draft, onC
         }
         if (item.kind === "file") {
           return (
-            <Pressable key={item.id} style={styles.fileBtn} onPress={() => void pickFile(item.id)}>
+            <Pressable key={item.id} style={styles.fileBtn} onPress={() => void pickFile(item.id, item.accept)}>
               <Text style={styles.label}>
                 {item.label}
                 {item.required ? " *" : ""}
               </Text>
               <Text style={styles.fileName}>
-                {busyId === item.id ? "Uploading…" : draft.fileNames[item.id] || "Choose photo"}
+                {busyId === item.id
+                  ? "Uploading…"
+                  : draft.fileNames[item.id] || (isDocumentField(item.id, item.accept) ? "Choose PDF or document photo" : "Choose photo")}
               </Text>
             </Pressable>
           );
@@ -184,7 +215,7 @@ export function ListingProofFields({ token, category, channel, title, draft, onC
               style={styles.input}
               value={draft.fields[item.id] || ""}
               onChangeText={(value) => setField(item.id, value)}
-              placeholder={item.kind === "date" ? "YYYY-MM-DD" : item.label}
+              placeholder={item.kind === "date" ? "YYYY-MM-DD or DD/MM/YYYY" : item.label}
               placeholderTextColor={APP_TEXT_MUTED}
               autoCapitalize={item.verify ? "characters" : "sentences"}
             />

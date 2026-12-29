@@ -1449,6 +1449,11 @@ export function ProviderNewListingScreen() {
                     if (step !== 1) return;
                     setChannel(item.id);
                     setSelectedAsset("");
+                    setEquipmentName("");
+                    setDescription("");
+                    setPhotos([]);
+                    setProofDraft(emptyProofDraft());
+                    setProofRequirements(null);
                     if (item.id === "Services") {
                       setRateUnit("Per Visit");
                     } else if (rateUnit.startsWith("Per ")) {
@@ -1509,6 +1514,13 @@ export function ProviderNewListingScreen() {
                       index === assets.length - 1 && styles.assetRowLast
                     ]}
                     onPress={() => {
+                      if (selectedAsset && selectedAsset !== asset.id) {
+                        setEquipmentName("");
+                        setDescription("");
+                        setPhotos([]);
+                        setProofDraft(emptyProofDraft());
+                        setProofRequirements(null);
+                      }
                       setSelectedAsset(asset.id);
                       setConditions({});
                     }}
@@ -3907,6 +3919,8 @@ export function ProviderNewListingScreen() {
                 draft={proofDraft}
                 onChange={setProofDraft}
                 onRequirements={setProofRequirements}
+                listingPhotoName={photos[0]?.name}
+                listingPhotoUri={photos[0]?.uri}
               />
             ) : null}
           </View>

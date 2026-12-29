@@ -16,9 +16,11 @@ type Props = {
   title: string;
   draft: ListingProofDraft;
   onChange: (draft: ListingProofDraft) => void;
+  listingPhotoName?: string;
+  listingPhotoSize?: number;
 };
 
-export function ListingProofFields({ token, category, channel, title, draft, onChange }: Props) {
+export function ListingProofFields({ token, category, channel, title, draft, onChange, listingPhotoName, listingPhotoSize }: Props) {
   const [requirements, setRequirements] = useState<ListingProofRequirements | null>(null);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -47,10 +49,14 @@ export function ListingProofFields({ token, category, channel, title, draft, onC
   };
 
   const verify = async (id: string, kind: string) => {
+    const dob = draft.fields.operator_dl_dob || draft.fields.dl_dob;
+    if (kind === "dl" && !String(dob || "").trim()) {
+      setError("Enter the date of birth on the driving license before verifying.");
+      return;
+    }
     setBusyId(id);
     setError("");
     try {
-      const dob = draft.fields.operator_dl_dob || draft.fields.dl_dob;
       await verifyListingProof(token, {
         kind,
         idNumber: draft.fields[id] || "",
@@ -65,8 +71,24 @@ export function ListingProofFields({ token, category, channel, title, draft, onC
     }
   };
 
-  const upload = async (id: string, file: File | undefined) => {
+  const isDocumentField = (id: string, accept?: string) =>
+    accept === "document" || ["land_record", "purchase_bill", "warranty_card", "subsidy_bill"].includes(id);
+
+  const upload = async (id: string, file: File | undefined, accept?: string) => {
     if (!file) return;
+    if (
+      isDocumentField(id, accept) &&
+      listingPhotoName &&
+      file.name === listingPhotoName &&
+      (listingPhotoSize == null || file.size === listingPhotoSize)
+    ) {
+      setError("Upload the document itself, not the listing photo.");
+      return;
+    }
+    if (isDocumentField(id, accept) && file.type && !["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Upload a PDF, or a clear photo of this document.");
+      return;
+    }
     setBusyId(id);
     setError("");
     try {
@@ -104,10 +126,23 @@ export function ListingProofFields({ token, category, channel, title, draft, onC
               {item.required ? " *" : ""}
               <input
                 type="file"
-                accept={item.accept === "image" ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"}
-                onChange={(event) => void upload(item.id, event.target.files?.[0])}
+                accept={
+                  item.accept === "image"
+                    ? "image/jpeg,image/png,image/webp"
+                    : isDocumentField(item.id, item.accept)
+                      ? "application/pdf,image/jpeg,image/png,image/webp"
+                      : "image/jpeg,image/png,image/webp,application/pdf"
+                }
+                onChange={(event) => void upload(item.id, event.target.files?.[0], item.accept)}
               />
-              <span>{draft.fileNames[item.id] || (busyId === item.id ? "Uploading…" : "No file yet")}</span>
+              <span>
+                {draft.fileNames[item.id] ||
+                  (busyId === item.id
+                    ? "Uploading…"
+                    : isDocumentField(item.id, item.accept)
+                      ? "Upload the PDF or a photo of this document"
+                      : "No file yet")}
+              </span>
             </label>
           );
         }

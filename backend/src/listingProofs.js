@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("crypto");
 const { query } = require("./db");
 const providerKycIdentity = require("./providerKycIdentity");
 const { requirementsFor, missingProofs, earliestExpiry } = require("./listingProofCatalog");
@@ -99,8 +100,13 @@ async function readProofFile(fileId) {
   return result.rows[0] || null;
 }
 
+function proofContentHash(content) {
+  return crypto.createHash("sha256").update(Buffer.from(content || [])).digest("hex");
+}
+
 async function assertOwnedFiles(userId, requirements, files) {
   const ids = [];
+  const loaded = [];
   for (const item of requirements.items) {
     if (item.kind !== "file") continue;
     const id = Number(files?.[item.id]);
@@ -112,6 +118,16 @@ async function assertOwnedFiles(userId, requirements, files) {
     }
     if (item.accept === "image" && file.mimeType === "application/pdf") {
       throw proofError(`${item.label} must be a photo.`);
+    }
+    if (item.accept === "document" && !["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(file.mimeType)) {
+      throw proofError(`${item.label} must be a PDF or a clear photo of that document.`);
+    }
+    loaded.push({ item, file, hash: proofContentHash(file.content) });
+  }
+  const photoHashes = new Set(loaded.filter((row) => row.item.accept === "image").map((row) => row.hash));
+  for (const row of loaded) {
+    if (row.item.accept === "document" && photoHashes.has(row.hash)) {
+      throw proofError(`${row.item.label} must be the document itself, not the equipment or listing photo.`);
     }
   }
   return ids;

@@ -246,9 +246,21 @@ export function ProviderNewListingPage() {
           ? RATE_UNITS_SERVICE
           : RATE_UNITS_RENTAL;
 
+  const resetListingDraft = () => {
+    setEquipmentName("");
+    setDescription("");
+    setPhoto("");
+    setPhotoFile(null);
+    setProofDraft(emptyProofDraft());
+    setProofRequirements(null);
+    setDailyRate("");
+    setPriceHr("");
+  };
+
   const onChannel = (next: ListingChannel) => {
     setChannel(next);
     setSelectedAsset("");
+    resetListingDraft();
     setStep(1);
     setError("");
     setRateUnit(next === "Services" ? "Per Visit" : "Day");
@@ -684,7 +696,10 @@ export function ProviderNewListingPage() {
                   key={asset.id}
                   type="button"
                   className={selected ? "provider-listing__asset is-selected" : "provider-listing__asset"}
-                  onClick={() => setSelectedAsset(asset.id)}
+                  onClick={() => {
+                    if (selectedAsset && selectedAsset !== asset.id) resetListingDraft();
+                    setSelectedAsset(asset.id);
+                  }}
                 >
                   <span>
                     <strong>{asset.title}</strong>
@@ -785,6 +800,8 @@ export function ProviderNewListingPage() {
               title={equipmentName}
               draft={proofDraft}
               onChange={setProofDraft}
+              listingPhotoName={photoFile?.name}
+              listingPhotoSize={photoFile?.size}
             />
           ) : null}
         </div>
