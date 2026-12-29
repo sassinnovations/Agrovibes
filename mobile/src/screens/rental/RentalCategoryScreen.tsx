@@ -62,6 +62,7 @@ function liveListingToCatalog(row: {
   locationLabel?: string | null;
   distanceKm?: number | string | null;
   providerUserId?: number | null;
+  verified?: boolean;
 }): RentalCatalogItem {
   const categoryId = portalCategoryForListing(row.category, row.title);
   const subCategoryId = rentalSubCategoryForListing(row.category, row.title, categoryId);
@@ -90,7 +91,8 @@ function liveListingToCatalog(row: {
     unitLabel: row.rateUnit || "Booking",
     image: providerCoverFor(row.title, row.category, uploaded || undefined),
     providerUserId: row.providerUserId ?? null,
-    bookingMode
+    bookingMode,
+    verified: Boolean(row.verified)
   };
 }
 
@@ -902,6 +904,7 @@ function RentalCard({
       <Text style={styles.cardTitle} numberOfLines={1}>
         {item.title}
       </Text>
+      {item.verified ? <Text style={styles.verifiedBadge}>Verified</Text> : null}
       <Text style={styles.cardSub} numberOfLines={1}>
         {item.subtitle}
       </Text>
@@ -974,6 +977,7 @@ function RentalSheet({
             </View>
             <View style={styles.sheetBody}>
               <Text style={styles.sheetTitle}>{item.title}</Text>
+              {item.verified ? <Text style={styles.verifiedBadge}>Verified</Text> : null}
               <Text style={styles.sheetSub}>{item.subtitle}</Text>
               <Text style={styles.sheetMeta}>
                 {categoryTitle} · {location}
@@ -1064,6 +1068,18 @@ const styles = StyleSheet.create({
   allText: { flex: 1 },
   allTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   allTitle: { color: APP_TEXT, fontSize: 15, fontWeight: "800" },
+  verifiedBadge: {
+    alignSelf: "flex-start",
+    marginTop: 4,
+    color: "#111",
+    backgroundColor: APP_LIME,
+    overflow: "hidden",
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    fontSize: 11,
+    fontWeight: "800"
+  },
   allCountPill: {
     backgroundColor: "rgba(201, 255, 53, 0.14)",
     borderWidth: 1,

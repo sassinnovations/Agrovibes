@@ -15,6 +15,8 @@ import {
   type ProviderBooking,
   type ProviderListing
 } from "../../api/providerKyc";
+import { fetchListingProofRequirements, resubmitListingProofs } from "../../api/listingProofs";
+import { emptyProofDraft, ListingProofFields, proofGap, type ListingProofDraft, type ListingProofRequirements } from "./ListingProofFields";
 import { listingImage } from "./listingImages";
 import { listingStatusText } from "./providerStatus";
 import { usePullToRefresh } from "./usePullToRefresh";
@@ -96,6 +98,9 @@ export function ProviderRentalPage() {
   const [newBlackoutEnd, setNewBlackoutEnd] = useState("");
   const [newBlackoutReason, setNewBlackoutReason] = useState("");
   const pageRef = useRef<HTMLElement>(null);
+  const [proofListing, setProofListing] = useState<ProviderListing | null>(null);
+  const [proofDraft, setProofDraft] = useState<ListingProofDraft>(emptyProofDraft());
+  const [proofRequirements, setProofRequirements] = useState<ListingProofRequirements | null>(null);
 
   const load = async () => {
     if (!token) return;
@@ -348,8 +353,27 @@ export function ProviderRentalPage() {
                     <>
                       <div className="provider-inventory-card__title"><strong>{row.title}</strong><em className={`provider-status-chip is-${String(row.status).toLowerCase()}`}>{listingStatusText(row.status)}</em></div>
                       <span>{row.category} · {row.channel}</span>
+                      {row.proofStatus === "clearer_photo" || String(row.status).toLowerCase() === "paused" ? (
+                        <span>{row.proofNote || "Admin asked for updated proofs before this listing can stay live."}</span>
+                      ) : null}
                       <strong className="provider-inventory-card__rate">{amount > 0 ? `${money(amount)}${row.rateUnit ? ` / ${row.rateUnit}` : ""}` : "Rate not set"}</strong>
                       <div className="provider-card__actions">
+                        {row.proofStatus === "clearer_photo" || String(row.status).toLowerCase() === "paused" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProofListing(row);
+                              setProofDraft(emptyProofDraft());
+                              if (token) {
+                                void fetchListingProofRequirements(token, row.category, row.channel, row.title)
+                                  .then((data) => setProofRequirements(data.requirements))
+                                  .catch(() => setProofRequirements(null));
+                              }
+                            }}
+                          >
+                            Update proofs
+                          </button>
+                        ) : null}
                         <button type="button" disabled={busyId === row.id} onClick={() => void openAvailability(row)}>Availability</button>
                         <button type="button" disabled={busyId === row.id} onClick={() => { setEditingId(row.id); setEditTitle(row.title); setEditRate(row.dailyRate == null ? "" : String(row.dailyRate)); }}>Edit listing</button>
                         <button type="button" className="provider-btn--danger" disabled={busyId === row.id} onClick={() => void removeListing(row.id)}>{busyId === row.id ? "Working…" : "Delete"}</button>
@@ -361,6 +385,41 @@ export function ProviderRentalPage() {
             })}
           </div>
         )
+      ) : null}
+
+      {proofListing && token && tab === "inventory" ? (
+        <div className="provider-listing__card">
+          <ListingProofFields
+            token={token}
+            category={proofListing.category}
+            channel={proofListing.channel}
+            title={proofListing.title}
+            draft={proofDraft}
+            onChange={setProofDraft}
+          />
+          <button
+            type="button"
+            className="provider-btn"
+            disabled={busyId === proofListing.id}
+            onClick={() => {
+              const gap = proofGap(proofRequirements, proofDraft);
+              if (gap) {
+                setError(gap);
+                return;
+              }
+              setBusyId(proofListing.id);
+              void resubmitListingProofs(token, proofListing.id, { fields: proofDraft.fields, files: proofDraft.files })
+                .then(async () => {
+                  setProofListing(null);
+                  await load();
+                })
+                .catch((err) => setError(err instanceof Error ? err.message : "Proofs could not be resubmitted."))
+                .finally(() => setBusyId(null));
+            }}
+          >
+            Resubmit proofs
+          </button>
+        </div>
       ) : null}
 
       {!loading && tab === "bookings" ? (

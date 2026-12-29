@@ -26,6 +26,13 @@ import {
   submitListingForApproval,
   syncProviderRegistrationFromApi
 } from "../../../services/providerWorkflow";
+import {
+  emptyProofDraft,
+  ListingProofFields,
+  proofGap,
+  type ListingProofDraft
+} from "./ListingProofFields";
+import type { ListingProofRequirements } from "../../../services/api";
 
 const BG = "#303132";
 const SHEET_BG = "#1A1A1A";
@@ -884,6 +891,8 @@ export function ProviderNewListingScreen() {
   const insets = useSafeAreaInsets();
   const [channel, setChannel] = useState<ListingChannel>("Rental");
   const [step, setStep] = useState<Step>(1);
+  const [proofDraft, setProofDraft] = useState<ListingProofDraft>(emptyProofDraft());
+  const [proofRequirements, setProofRequirements] = useState<ListingProofRequirements | null>(null);
   const [selectedAsset, setSelectedAsset] = useState<string>("");
 
   const [equipmentName, setEquipmentName] = useState("");
@@ -1333,6 +1342,11 @@ export function ProviderNewListingScreen() {
       const listingCategory = selectedAssetMeta?.title || (isService ? "Service" : "Rental");
       const publishedRate = (dailyRate.trim() || (isMachinery ? priceHr.trim() : "")).replace(/,/g, "");
       const publishedUnit = !dailyRate.trim() && isMachinery && priceHr.trim() ? "Hour" : rateUnit;
+      const proofProblem = proofGap(proofRequirements, proofDraft);
+      if (proofProblem) {
+        Alert.alert("Listing proofs", proofProblem);
+        return;
+      }
       const hadLocalPhoto = Boolean(photos[0]?.uri);
       await submitListingForApproval({
         title: listingTitle,
@@ -1345,6 +1359,7 @@ export function ProviderNewListingScreen() {
         locationLat,
         locationLng,
         radiusKm,
+        proofs: { fields: proofDraft.fields, files: proofDraft.files },
         token
       });
       setPublished(true);
@@ -3882,6 +3897,17 @@ export function ProviderNewListingScreen() {
                   </Text>
                 </View>
               </View>
+            ) : null}
+            {token ? (
+              <ListingProofFields
+                token={token}
+                category={selectedAssetMeta?.title || (channel === "Services" ? "Service" : "Rental")}
+                channel={channel}
+                title={equipmentName}
+                draft={proofDraft}
+                onChange={setProofDraft}
+                onRequirements={setProofRequirements}
+              />
             ) : null}
           </View>
         ) : null}

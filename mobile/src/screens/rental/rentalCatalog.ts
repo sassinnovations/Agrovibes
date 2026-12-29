@@ -19,6 +19,7 @@ export type RentalCatalogItem = {
   image: ImageSourcePropType;
   providerUserId?: number | null;
   bookingMode?: "instant" | "request";
+  verified?: boolean;
 };
 
 export type RentalCatalogSub = {

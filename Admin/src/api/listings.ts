@@ -21,6 +21,7 @@ export type AdminListingRow = {
   channel?: string;
   categoryName?: string;
   rcNumber?: string;
+  proofStatus?: string;
   removalReason?: string;
   status: "Pending" | "Approved" | "Unpublished";
 };
@@ -38,6 +39,40 @@ export async function fetchAdminListings(token: string) {
     headers: { Authorization: `Bearer ${token}` }
   });
   return (await parseJsonOrThrow(response)) as { listings: AdminListingRow[] };
+}
+
+export type AdminListingProofs = {
+  status: string;
+  adminNote: string;
+  checks: { id: string; kind: string; status: string; summary?: Record<string, unknown> }[];
+  items: { id: string; label: string; kind: string; value?: string; fileId?: number; mimeType?: string | null }[];
+};
+
+export async function fetchAdminListingProofs(token: string, listingId: number) {
+  const response = await fetch(`${API_BASE}/v1/admin/listings/${listingId}/proofs`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return (await parseJsonOrThrow(response)) as { proofs: AdminListingProofs };
+}
+
+export async function fetchAdminProofFile(token: string, fileId: number) {
+  const response = await fetch(`${API_BASE}/v1/listing-proofs/files/${fileId}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!response.ok) throw new Error("Proof file could not be opened.");
+  return response.blob();
+}
+
+export async function requestClearerListingProof(token: string, listingId: number, note: string) {
+  const response = await fetch(`${API_BASE}/v1/admin/listings/${listingId}/proofs/clearer`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ note })
+  });
+  return parseJsonOrThrow(response);
 }
 
 export async function respondAdminListing(

@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AdminLayout } from "../components/AdminLayout";
 import { useAuth } from "../auth/AuthContext";
-import { fetchAdminListings, respondAdminListing, type AdminListingRow } from "../api/listings";
+import {
+  fetchAdminListingProofs,
+  fetchAdminListings,
+  fetchAdminProofFile,
+  requestClearerListingProof,
+  respondAdminListing,
+  type AdminListingProofs,
+  type AdminListingRow
+} from "../api/listings";
 import "./ListingsPage.css";
 
 type ListingFilter = "all" | "active" | "flagged" | "pending";
@@ -75,6 +83,9 @@ export function ListingsPage() {
   const [removing, setRemoving] = useState<AdminListingRow | null>(null);
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [proofs, setProofs] = useState<AdminListingProofs | null>(null);
+  const [proofUrls, setProofUrls] = useState<Record<number, string>>({});
+  const [clearerNote, setClearerNote] = useState("");
 
   const load = useCallback(async () => {
     if (!token || token.startsWith("local-admin-")) {
@@ -155,6 +166,38 @@ export function ListingsPage() {
     setReview(row);
     setViolation("no");
     setFormError(null);
+    setProofs(null);
+    setClearerNote("");
+    Object.values(proofUrls).forEach((url) => URL.revokeObjectURL(url));
+    setProofUrls({});
+    if (!token || token.startsWith("local-admin-")) return;
+    void fetchAdminListingProofs(token, row.id)
+      .then(async (data) => {
+        setProofs(data.proofs);
+        const next: Record<number, string> = {};
+        for (const item of data.proofs.items) {
+          if (item.kind !== "file" || !item.fileId) continue;
+          const blob = await fetchAdminProofFile(token, item.fileId);
+          next[item.fileId] = URL.createObjectURL(blob);
+        }
+        setProofUrls(next);
+      })
+      .catch(() => setProofs(null));
+  };
+
+  const askClearer = async (row: AdminListingRow) => {
+    if (!token || token.startsWith("local-admin-")) return;
+    setBusyId(row.id);
+    setFormError(null);
+    try {
+      await requestClearerListingProof(token, row.id, clearerNote);
+      setReview(null);
+      await load();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Could not request a clearer photo");
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const openRemoval = (row: AdminListingRow) => {
@@ -335,6 +378,52 @@ export function ListingsPage() {
               SUMMARY
             </label>
             <textarea id="listing-summary" className="listing-modal__note" readOnly value={summaryText(review)} />
+            <div className="listing-proofs">
+              <p className="listing-modal__label">PRIVATE PROOFS</p>
+              {!proofs ? <p>No listing proofs were submitted. Legacy listings can still be approved without a Verified badge.</p> : null}
+              {proofs?.adminNote ? <p>Provider note: {proofs.adminNote}</p> : null}
+              {proofs?.items.map((item) => (
+                <div key={item.id} className="listing-proofs__item">
+                  <strong>{item.label}</strong>
+                  {item.kind === "file" && item.fileId ? (
+                    item.mimeType === "application/pdf" ? (
+                      <a href={proofUrls[item.fileId]} target="_blank" rel="noreferrer">
+                        Open PDF
+                      </a>
+                    ) : proofUrls[item.fileId] ? (
+                      <img src={proofUrls[item.fileId]} alt={item.label} />
+                    ) : (
+                      <span>Loading file…</span>
+                    )
+                  ) : (
+                    <span>{item.value || "Saved"}</span>
+                  )}
+                </div>
+              ))}
+              {proofs?.checks.map((check) => (
+                <p key={check.id}>
+                  {check.kind.toUpperCase()} check: {check.status}
+                </p>
+              ))}
+              <label className="listing-modal__label" htmlFor="clearer-note">
+                REQUEST A CLEARER PHOTO
+              </label>
+              <textarea
+                id="clearer-note"
+                className="listing-modal__note"
+                value={clearerNote}
+                onChange={(event) => setClearerNote(event.target.value)}
+                placeholder="Say which document needs a clearer photo"
+              />
+              <button
+                type="button"
+                className="listings-btn"
+                disabled={!proofs || busyId === review.id}
+                onClick={() => void askClearer(review)}
+              >
+                Request clearer photo
+              </button>
+            </div>
             <p className="listing-modal__label">VIOLATION OF POLICY?</p>
             <div className="listing-modal__choices">
               <label className={violation === "no" ? "is-on" : ""}>

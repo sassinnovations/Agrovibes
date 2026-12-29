@@ -384,6 +384,7 @@ export function RentalCategoryPage() {
             })()}
             <span className="rentals-card__eyebrow">{row.category || category?.title || "Farm rental"}</span>
             <strong>{row.title}</strong>
+            {row.verified ? <span className="rentals-card__verified">Verified</span> : null}
             <div className="rentals-card__meta">
               {row.providerName ? <span>Provider · {row.providerName}</span> : null}
               {row.locationLabel ? <span>{row.locationLabel}</span> : null}

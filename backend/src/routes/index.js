@@ -260,6 +260,25 @@ const uploadVideo = multer({
 /** Supabase ~50MB; S3 allows larger uploads via API. */
 const MAX_MEDIA_UPLOAD_BYTES = 100 * 1024 * 1024;
 
+const listingProofs = require("../listingProofs");
+const uploadProofMemory = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: listingProofs.MAX_PROOF_BYTES },
+  fileFilter: (_req, file, cb) => {
+    const type = String(file.mimetype || "").toLowerCase();
+    const name = String(file.originalname || "").toLowerCase();
+    if (["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(type)) {
+      cb(null, true);
+      return;
+    }
+    if (/\.(jpe?g|png|webp|pdf)$/i.test(name)) {
+      cb(null, true);
+      return;
+    }
+    cb(new Error("Upload a JPG, PNG, WEBP, or PDF."));
+  }
+});
+
 const uploadMediaMemory = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_MEDIA_UPLOAD_BYTES },
@@ -6796,6 +6815,8 @@ router.get("/v1/marketplace/listings", async (_req, res) => {
   try {
     await cacheDel(MARKETPLACE_LISTINGS_CACHE_KEY);
     await ensureProviderListingsTable();
+    await listingProofs.ensureListingProofTables();
+    await listingProofs.pauseExpiredListings(notifyRentalUser);
     const result = await query(
       `
       SELECT
@@ -6803,7 +6824,10 @@ router.get("/v1/marketplace/listings", async (_req, res) => {
         l.title AS "cropName",
         COALESCE(NULLIF(u.full_name, ''), NULLIF(l.category, ''), l.channel, 'Provider') AS district,
         COALESCE(l.daily_rate, 0)::numeric AS "pricePerKg",
-        true AS "verifiedOnly",
+        EXISTS (
+          SELECT 1 FROM listing_proof_packets p
+          WHERE p.listing_id = l.id AND p.status = 'verified'
+        ) AS "verifiedOnly",
         CASE
           WHEN lower(COALESCE(l.channel, '')) IN ('services', 'service') THEN 'services'
           WHEN lower(COALESCE(l.channel, '')) IN ('educators', 'education') THEN 'knowledge'
@@ -12407,19 +12431,13 @@ router.post("/v1/provider/listings", authRequired, async (req, res) => {
     const locationLat = listingCoord(req.body?.locationLat, 90);
     const locationLng = listingCoord(req.body?.locationLng, 180);
     const radiusKm = listingRadiusKm(req.body?.radiusKm);
-    let rcNumber = String(req.body?.rcNumber || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16) || null;
+    let rcNumber = String(req.body?.rcNumber || req.body?.proofs?.fields?.rc_number || "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 16) || null;
     if (rcNumber && !/^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{4}$/.test(rcNumber)) {
       res.status(400).json({ message: "Enter the RC number in the vehicle registration format, such as TS09AB1234." });
       return;
-    }
-    if (rcNumber) {
-      try {
-        const verified = await providerKycIdentity.verifyVehicleRc(rcNumber);
-        if (verified?.rcNumber) rcNumber = verified.rcNumber;
-      } catch (error) {
-        res.status(error.status || 422).json({ message: error.message || "Vehicle RC could not be verified." });
-        return;
-      }
     }
     if (title.length < 2) {
       res.status(400).json({ message: "Enter the listing name." });
@@ -12439,6 +12457,20 @@ router.post("/v1/provider/listings", authRequired, async (req, res) => {
       res.status(403).json({
         message: "Admin must approve your provider registration before you can add listings."
       });
+      return;
+    }
+    let proofPacket;
+    try {
+      proofPacket = await listingProofs.prepareProofPacket({
+        userId,
+        category,
+        channel,
+        title,
+        proofs: req.body?.proofs
+      });
+      if (proofPacket.rcNumber) rcNumber = proofPacket.rcNumber;
+    } catch (error) {
+      res.status(error.status || 422).json({ message: error.message || "Listing proofs could not be checked." });
       return;
     }
     await ensureProviderListingsTable();
@@ -12472,6 +12504,12 @@ router.post("/v1/provider/listings", authRequired, async (req, res) => {
       `,
       [userId, title, category, channel, rcNumber, imageUrl, dailyRate, rateUnit, locationLabel, locationLat, locationLng, radiusKm]
     );
+    try {
+      await listingProofs.saveProofPacket(inserted.rows[0].id, userId, proofPacket);
+    } catch (error) {
+      await query(`DELETE FROM provider_listings WHERE id = $1 AND user_id = $2`, [inserted.rows[0].id, userId]);
+      throw error;
+    }
     res.status(201).json({ listing: inserted.rows[0] });
     notifyRentalUser(userId, "Listing submitted", `${title} was sent for approval.`, "rental_listing_submitted");
   } catch (error) {
@@ -12480,7 +12518,12 @@ router.post("/v1/provider/listings", authRequired, async (req, res) => {
 });
 
 router.get("/v1/rentals/listings", authOptional, (req, res) =>
-  handleGetRentalListings(req, res, { query, ensureProviderListingsTable })
+  handleGetRentalListings(req, res, {
+    query,
+    ensureProviderListingsTable,
+    ensureListingProofTables: listingProofs.ensureListingProofTables,
+    pauseExpiredListings: () => listingProofs.pauseExpiredListings(notifyRentalUser)
+  })
 );
 
 router.patch("/v1/provider/listings/:id", authRequired, async (req, res) => {
@@ -12535,12 +12578,16 @@ router.get("/v1/provider/listings", authRequired, async (req, res) => {
       return;
     }
     await ensureProviderListingsTable();
+    await listingProofs.ensureListingProofTables();
+    await listingProofs.pauseExpiredListings(notifyRentalUser);
     const result = await query(
       `
-      SELECT id, title, category, channel, status, rc_number AS "rcNumber", image_url AS "imageUrl", daily_rate AS "dailyRate", rate_unit AS "rateUnit", created_at AS "createdAt"
-      FROM provider_listings
-      WHERE user_id = $1
-      ORDER BY created_at DESC
+      SELECT l.id, l.title, l.category, l.channel, l.status, l.rc_number AS "rcNumber", l.image_url AS "imageUrl", l.daily_rate AS "dailyRate", l.rate_unit AS "rateUnit", l.created_at AS "createdAt",
+             proof.status AS "proofStatus", proof.admin_note AS "proofNote"
+      FROM provider_listings l
+      LEFT JOIN listing_proof_packets proof ON proof.listing_id = l.id
+      WHERE l.user_id = $1
+      ORDER BY l.created_at DESC
       LIMIT 100
       `,
       [userId]
@@ -12578,6 +12625,7 @@ router.delete("/v1/provider/listings/:id", authRequired, async (req, res) => {
 router.get("/v1/admin/listings", authRequired, requireRole("admin"), async (req, res) => {
   try {
     await ensureProviderListingsTable();
+    await listingProofs.ensureListingProofTables();
     const result = await query(
       `
       SELECT
@@ -12588,6 +12636,7 @@ router.get("/v1/admin/listings", authRequired, requireRole("admin"), async (req,
         l.status,
         l.category AS "categoryName",
         l.rc_number AS "rcNumber",
+        proof.status AS "proofStatus",
         l.removal_reason AS "removalReason",
         l.daily_rate AS "dailyRate",
         l.rate_unit AS "rateUnit",
@@ -12604,6 +12653,7 @@ router.get("/v1/admin/listings", authRequired, requireRole("admin"), async (req,
         u.avatar_url AS "submitterAvatarUrl"
       FROM provider_listings l
       LEFT JOIN learn_users u ON u.id = l.user_id
+      LEFT JOIN listing_proof_packets proof ON proof.listing_id = l.id
       ORDER BY
         CASE WHEN l.status = 'pending' THEN 0 ELSE 1 END,
         l.created_at DESC
@@ -12630,6 +12680,7 @@ router.get("/v1/admin/listings", authRequired, requireRole("admin"), async (req,
         channel: row.channel || "",
         categoryName: row.categoryName || "",
         rcNumber: row.rcNumber || "",
+        proofStatus: row.proofStatus || "",
         removalReason: row.removalReason || "",
         status: adminListingStatus(row.status)
       }))
@@ -13243,6 +13294,13 @@ router.post("/v1/admin/listings/:id/respond", authRequired, requireRole("admin")
     }
     const status = action === "approve" ? "approved" : "unpublished";
     await ensureProviderListingsTable();
+    if (action === "approve") {
+      const proofStatus = await listingProofs.packetStatus(listingId);
+      if (proofStatus === "clearer_photo") {
+        res.status(409).json({ message: "Ask the provider to upload a clearer proof before approving this listing." });
+        return;
+      }
+    }
     const updated = await query(
       `
       UPDATE provider_listings
@@ -13255,6 +13313,9 @@ router.post("/v1/admin/listings/:id/respond", authRequired, requireRole("admin")
     if (!updated.rows[0]) {
       res.status(404).json({ message: "Listing not found" });
       return;
+    }
+    if (action === "approve") {
+      await listingProofs.markPacketVerified(listingId);
     }
     await cacheDel(MARKETPLACE_LISTINGS_CACHE_KEY);
     res.json({ listing: { id: listingId, status: adminListingStatus(status) } });
@@ -13396,6 +13457,164 @@ router.post("/v1/admin/kyc/:id/respond", authRequired, requireRole("admin"), asy
     res.json({ submission: row });
   } catch (error) {
     res.status(500).json({ message: "Failed to update KYC submission", error: error?.message || String(error) });
+  }
+});
+
+function sendProofError(res, error, fallback) {
+  res.status(error.status || 500).json({ message: error.message || fallback });
+}
+
+router.get("/v1/listing-proofs/requirements", authRequired, (req, res) => {
+  res.json({
+    requirements: listingProofs.requirementsFor(req.query?.category, req.query?.channel, req.query?.title)
+  });
+});
+
+router.post("/v1/listing-proofs/verify", authRequired, async (req, res) => {
+  try {
+    const kind = String(req.body?.kind || "").trim().toLowerCase();
+    const idNumber = String(req.body?.idNumber || "").trim();
+    if (kind === "rc") {
+      res.json({ verified: await providerKycIdentity.verifyVehicleRc(idNumber) });
+      return;
+    }
+    if (kind === "dl") {
+      res.json({
+        verified: await providerKycIdentity.verifyDrivingLicense(idNumber, req.body?.dob, req.body?.vehicleClass)
+      });
+      return;
+    }
+    if (kind === "gstin") {
+      res.json({ verified: await providerKycIdentity.verifyGstin(idNumber) });
+      return;
+    }
+    if (kind === "udyam") {
+      res.json({ verified: await providerKycIdentity.verifyUdyam(idNumber) });
+      return;
+    }
+    if (kind === "fssai") {
+      res.json({ verified: await providerKycIdentity.verifyFssai(idNumber) });
+      return;
+    }
+    res.status(400).json({ message: "Choose RC, driving license, GSTIN, Udyam, or FSSAI." });
+  } catch (error) {
+    sendProofError(res, error, "This number could not be verified.");
+  }
+});
+
+router.post("/v1/listing-proofs/files", authRequired, (req, res) => {
+  uploadProofMemory.single("file")(req, res, async (uploadError) => {
+    try {
+      if (uploadError) {
+        res.status(400).json({ message: uploadError.message || "The proof file could not be uploaded." });
+        return;
+      }
+      const userId = Number(req.user.userId);
+      const saved = await listingProofs.saveProofFile(userId, req.file);
+      res.status(201).json({ file: { id: saved.id, mimeType: saved.mimeType, filename: saved.filename } });
+    } catch (error) {
+      sendProofError(res, error, "The proof file could not be uploaded.");
+    }
+  });
+});
+
+router.get("/v1/listing-proofs/files/:id", authRequired, async (req, res) => {
+  try {
+    const file = await listingProofs.readProofFile(Number(req.params.id));
+    const userId = Number(req.user.userId);
+    const isAdmin = String(req.user.role || "").toLowerCase() === "admin";
+    if (!file || (!isAdmin && Number(file.userId) !== userId)) {
+      res.status(404).json({ message: "Proof file not found" });
+      return;
+    }
+    res.set("Content-Type", file.mimeType);
+    res.set("Cache-Control", "private, no-store");
+    res.set("Content-Disposition", `inline; filename="${String(file.filename || "proof").replace(/"/g, "")}"`);
+    res.send(file.content);
+  } catch (error) {
+    sendProofError(res, error, "Proof file could not be opened.");
+  }
+});
+
+router.get("/v1/provider/listings/:id/proofs", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const listingId = Number(req.params.id);
+    await ensureProviderListingsTable();
+    const owner = await query(`SELECT id FROM provider_listings WHERE id = $1 AND user_id = $2 LIMIT 1`, [listingId, userId]);
+    if (!owner.rows[0]) {
+      res.status(404).json({ message: "Listing not found" });
+      return;
+    }
+    const packet = await listingProofs.packetForListing(listingId, { includeValues: false });
+    res.json({ proofs: packet });
+  } catch (error) {
+    sendProofError(res, error, "Listing proofs could not be loaded.");
+  }
+});
+
+router.post("/v1/provider/listings/:id/proofs", authRequired, async (req, res) => {
+  try {
+    const userId = Number(req.user.userId);
+    const listingId = Number(req.params.id);
+    await ensureProviderListingsTable();
+    const listing = await query(
+      `SELECT id, title, category, channel, status FROM provider_listings WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      [listingId, userId]
+    );
+    if (!listing.rows[0]) {
+      res.status(404).json({ message: "Listing not found" });
+      return;
+    }
+    const packet = await listingProofs.prepareProofPacket({
+      userId,
+      category: listing.rows[0].category,
+      channel: listing.rows[0].channel,
+      title: listing.rows[0].title,
+      proofs: req.body?.proofs
+    });
+    await listingProofs.saveProofPacket(listingId, userId, packet);
+    if (String(listing.rows[0].status || "").toLowerCase() === "paused") {
+      await query(`UPDATE provider_listings SET status = 'pending', reviewed_at = NULL WHERE id = $1`, [listingId]);
+    }
+    res.json({ proofs: await listingProofs.packetForListing(listingId) });
+    notifyRentalUser(userId, "Proofs resubmitted", `${listing.rows[0].title} is waiting for admin review.`, "listing_proof_resubmitted");
+  } catch (error) {
+    sendProofError(res, error, "Listing proofs could not be saved.");
+  }
+});
+
+router.get("/v1/admin/listings/:id/proofs", authRequired, requireRole("admin"), async (req, res) => {
+  try {
+    const packet = await listingProofs.packetForListing(Number(req.params.id), { includeValues: true });
+    if (!packet) {
+      res.status(404).json({ message: "No listing proofs were submitted." });
+      return;
+    }
+    res.json({ proofs: packet });
+  } catch (error) {
+    sendProofError(res, error, "Listing proofs could not be loaded.");
+  }
+});
+
+router.post("/v1/admin/listings/:id/proofs/clearer", authRequired, requireRole("admin"), async (req, res) => {
+  try {
+    const listingId = Number(req.params.id);
+    const note = String(req.body?.note || "").trim();
+    if (note.length < 3) {
+      res.status(400).json({ message: "Tell the provider which photo needs to be clearer." });
+      return;
+    }
+    const updated = await listingProofs.requestClearerProof(listingId, note);
+    if (!updated) {
+      res.status(404).json({ message: "No listing proofs were submitted." });
+      return;
+    }
+    await query(`UPDATE provider_listings SET status = 'pending' WHERE id = $1 AND status <> 'unpublished'`, [listingId]);
+    res.json({ ok: true });
+    notifyRentalUser(updated.userId, "Clearer proof needed", note, "listing_proof_clearer");
+  } catch (error) {
+    sendProofError(res, error, "The clearer-photo request could not be saved.");
   }
 });
 

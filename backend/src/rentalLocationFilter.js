@@ -80,7 +80,7 @@ function filterAndSortListingsByDistance(rows, nearLat, nearLng, requestedRadius
   return matched;
 }
 
-async function handleGetRentalListings(req, res, { query, ensureProviderListingsTable }) {
+async function handleGetRentalListings(req, res, { query, ensureProviderListingsTable, ensureListingProofTables, pauseExpiredListings }) {
   try {
     const viewerId = Number(req.user?.userId);
     const userId = Number.isFinite(viewerId) && viewerId > 0 ? viewerId : 0;
@@ -93,6 +93,16 @@ async function handleGetRentalListings(req, res, { query, ensureProviderListings
       return;
     }
     await ensureProviderListingsTable();
+    if (typeof ensureListingProofTables === "function") {
+      await ensureListingProofTables();
+    }
+    if (typeof pauseExpiredListings === "function") {
+      try {
+        await pauseExpiredListings();
+      } catch (_error) {
+        // Listing reads should still succeed if the expiry sweep cannot run.
+      }
+    }
     const haversineSql = `(
       6371 * 2 * asin(sqrt(
         LEAST(1.0, GREATEST(0.0,
@@ -124,7 +134,11 @@ async function handleGetRentalListings(req, res, { query, ensureProviderListings
           ELSE ROUND(${haversineSql}::numeric, 2)
         END AS "distanceKm",
         l.user_id AS "providerUserId",
-        COALESCE(u.full_name, 'Provider') AS "providerName"
+        COALESCE(u.full_name, 'Provider') AS "providerName",
+        EXISTS (
+          SELECT 1 FROM listing_proof_packets p
+          WHERE p.listing_id = l.id AND p.status = 'verified'
+        ) AS verified
       FROM provider_listings l
       LEFT JOIN learn_users u ON u.id = l.user_id
       WHERE lower(COALESCE(l.status, '')) NOT IN ('unpublished', 'rejected')
@@ -146,7 +160,10 @@ async function handleGetRentalListings(req, res, { query, ensureProviderListings
       [userId, nearLat, nearLng, maxRadiusKm]
     );
     const listings = filterAndSortListingsByDistance(result.rows, nearLat, nearLng, maxRadiusKm).map(
-      ({ locationLat: _lat, locationLng: _lng, ...row }) => row
+      ({ locationLat: _lat, locationLng: _lng, verified, ...row }) => ({
+        ...row,
+        verified: verified === true || verified === "t" || verified === "true"
+      })
     );
     res.json({ listings, radiusKm: Math.min(MAX_RENTAL_RADIUS_KM, maxRadiusKm) });
   } catch (error) {

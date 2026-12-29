@@ -5,9 +5,9 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../../auth/AuthContext";
 import { submitListingForApproval } from "../../../services/providerWorkflow";
+import type { ListingProofRequirements } from "../../../services/api";
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED } from "../../../theme/appColors";
-
-const RC_PATTERN = /^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{4}$/;
+import { emptyProofDraft, ListingProofFields, proofGap, type ListingProofDraft } from "./ListingProofFields";
 
 export function ProviderTractorScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
@@ -15,25 +15,32 @@ export function ProviderTractorScreen() {
   const [name, setName] = useState("");
   const [hp, setHp] = useState("");
   const [rate, setRate] = useState("");
-  const [rc, setRc] = useState("");
   const [busy, setBusy] = useState(false);
+  const [proofDraft, setProofDraft] = useState<ListingProofDraft>(emptyProofDraft());
+  const [proofRequirements, setProofRequirements] = useState<ListingProofRequirements | null>(null);
 
   const save = async () => {
-    const rcNumber = rc.toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if (name.trim().length < 2 || !RC_PATTERN.test(rcNumber)) {
-      Alert.alert("Tractor details", "Enter the tractor name and a registration number such as TS09AB1234.");
+    if (name.trim().length < 2) {
+      Alert.alert("Tractor details", "Enter the tractor name.");
+      return;
+    }
+    const proofProblem = proofGap(proofRequirements, proofDraft);
+    if (proofProblem) {
+      Alert.alert("Listing proofs", proofProblem);
       return;
     }
     setBusy(true);
     try {
       await submitListingForApproval({
         title: name.trim(),
-        category: [hp.trim() ? `Tractor ${hp.trim()} HP` : "Tractor", rate.trim() ? `Rs ${rate.trim()}/day` : ""].filter(Boolean).join(" · "),
+        category: "Machinery",
         channel: "Rental",
-        rcNumber,
+        dailyRate: rate.trim(),
+        rateUnit: "Day",
+        proofs: { fields: proofDraft.fields, files: proofDraft.files },
         token
       });
-      Alert.alert("RC submitted", "The tractor and RC number were sent for review. This is not marked verified until admin checks the RC.", [
+      Alert.alert("Listing submitted", "The tractor proofs were sent for admin review. Buyers will see a Verified badge only after approval.", [
         { text: "OK", onPress: () => navigation.goBack() }
       ]);
     } catch (error) {
@@ -47,20 +54,23 @@ export function ProviderTractorScreen() {
     <SafeAreaView style={styles.screen} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.body}>
         <Text style={styles.title}>Add tractor</Text>
-        <Text style={styles.sub}>Tractor details and RC number. The RC is submitted for review, not auto-approved.</Text>
+        <Text style={styles.sub}>RC, driving license, and machine photos are checked before admin review. Documents stay private.</Text>
         <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Tractor name" placeholderTextColor={APP_TEXT_MUTED} />
         <TextInput style={styles.input} value={hp} onChangeText={setHp} placeholder="HP" placeholderTextColor={APP_TEXT_MUTED} keyboardType="number-pad" />
         <TextInput style={styles.input} value={rate} onChangeText={setRate} placeholder="Daily rate" placeholderTextColor={APP_TEXT_MUTED} keyboardType="number-pad" />
-        <TextInput
-          style={styles.input}
-          value={rc}
-          onChangeText={(value) => setRc(value.toUpperCase())}
-          placeholder="RC number"
-          placeholderTextColor={APP_TEXT_MUTED}
-          autoCapitalize="characters"
-        />
+        {token ? (
+          <ListingProofFields
+            token={token}
+            category="Machinery"
+            channel="Rental"
+            title={name}
+            draft={proofDraft}
+            onChange={setProofDraft}
+            onRequirements={setProofRequirements}
+          />
+        ) : null}
         <Pressable style={styles.button} disabled={busy} onPress={() => void save()}>
-          <Text style={styles.buttonText}>{busy ? "Submitting…" : "Submit RC for review"}</Text>
+          <Text style={styles.buttonText}>{busy ? "Submitting…" : "Submit for review"}</Text>
         </Pressable>
       </ScrollView>
     </SafeAreaView>
@@ -69,7 +79,7 @@ export function ProviderTractorScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#1a1a1a" },
-  body: { padding: 16 },
+  body: { padding: 16, paddingBottom: 40 },
   title: { color: APP_TEXT, fontSize: 28, fontWeight: "800" },
   sub: { color: APP_TEXT_MUTED, marginTop: 8, marginBottom: 16, lineHeight: 20 },
   input: { backgroundColor: "#2b2c2e", color: APP_TEXT, borderRadius: 10, padding: 14, marginBottom: 10 },

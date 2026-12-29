@@ -345,7 +345,7 @@ function surepassFailure(payload, fallback, response) {
   const message = String(payload?.message || payload?.data?.remarks || "").trim();
   if (/scope|not valid for this api/i.test(message)) {
     return providerError(
-      "Surepass has not enabled this API for the current token. Turn on DigiLocker, Bank Verification, and RC in the Surepass production console, then submit again.",
+      "Surepass has not enabled this API for the current token. Turn on the required Surepass APIs in the production console, then submit again.",
       422
     );
   }
@@ -1075,6 +1075,175 @@ async function verifyVehicleRc(rcNumber) {
   };
 }
 
+function surepassData(payload) {
+  return payload?.data && typeof payload.data === "object" ? payload.data : {};
+}
+
+async function surepassFirst(paths, body) {
+  let last = null;
+  for (const path of paths) {
+    const result = await surepassRequest(path, body);
+    last = result;
+    if (result.response.status !== 404) return result;
+  }
+  return last;
+}
+
+function parseIsoDate(value) {
+  const text = String(value || "").trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = text.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  return "";
+}
+
+function dateIsPast(isoDate) {
+  if (!isoDate) return false;
+  const today = new Date();
+  const stamp = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, "0")}-${String(today.getUTCDate()).padStart(2, "0")}`;
+  return isoDate < stamp;
+}
+
+function classList(data) {
+  const raw = data.vehicle_classes || data.vehicle_class || data.cov_details || data.cov || data.class_of_vehicle || [];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => (typeof item === "string" ? item : item?.cov || item?.class || item?.vehicle_class || ""))
+      .map((item) => String(item).trim())
+      .filter(Boolean);
+  }
+  return String(raw || "")
+    .split(/[,/|]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function vehicleClassMatches(requested, classes) {
+  const want = String(requested || "").trim().toUpperCase();
+  if (!want || !classes.length) return true;
+  const text = classes.join(" ").toUpperCase();
+  if (want === "TRACTOR") return /TRACTOR|TR\b|LMV-TR/.test(text);
+  if (want === "HMV") return /HMV|TRANS|HTV|HEAVY/.test(text);
+  if (want === "LMV") return /LMV|MCWG|LIGHT/.test(text);
+  return text.includes(want);
+}
+
+async function verifyDrivingLicense(dlNumber, dob, vehicleClass) {
+  const idNumber = String(dlNumber || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+  const birth = parseIsoDate(dob);
+  if (idNumber.length < 8) {
+    throw providerError("Enter the driving license number.", 400);
+  }
+  if (!birth) {
+    throw providerError("Enter the date of birth on the driving license.", 400);
+  }
+  if (!surepassToken()) {
+    throw providerError("Driving license verification is not configured. Add SUREPASS_TOKEN.", 503);
+  }
+  const result = await surepassFirst(
+    ["/api/v1/driving-license/driving-license", "/api/v1/driving-license"],
+    { id_number: idNumber, dob: birth }
+  );
+  const data = surepassData(result?.payload);
+  if (!result?.response?.ok || result?.payload?.success === false) {
+    throw surepassFailure(result?.payload, "Driving license could not be verified.", result?.response);
+  }
+  const expiry = parseIsoDate(data.doe || data.expiry_date || data.valid_till || data.transport_doe || data.non_transport_doe);
+  if (expiry && dateIsPast(expiry)) {
+    throw providerError("This driving license has expired.", 422);
+  }
+  const classes = classList(data);
+  if (!vehicleClassMatches(vehicleClass, classes)) {
+    throw providerError(`This driving license does not include the ${vehicleClass} vehicle class.`, 422);
+  }
+  return {
+    dlNumber: idNumber,
+    holderName: String(data.name || data.full_name || "").trim(),
+    expiry: expiry || null,
+    vehicleClasses: classes,
+    status: String(data.license_status || data.status || "valid").trim()
+  };
+}
+
+async function verifyGstin(gstin) {
+  const idNumber = String(gstin || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(idNumber)) {
+    throw providerError("Enter a valid 15-character GSTIN.", 400);
+  }
+  if (!surepassToken()) {
+    throw providerError("GST verification is not configured. Add SUREPASS_TOKEN.", 503);
+  }
+  const result = await surepassFirst(["/api/v1/corporate/gstin", "/api/v1/gstin/gstin"], { id_number: idNumber });
+  const data = surepassData(result?.payload);
+  if (!result?.response?.ok || result?.payload?.success === false) {
+    throw surepassFailure(result?.payload, "GSTIN could not be verified.", result?.response);
+  }
+  const status = String(data.gstin_status || data.status || data.sts || "").trim();
+  if (status && !/active/i.test(status)) {
+    throw providerError("This GSTIN is not active.", 422);
+  }
+  return {
+    gstin: idNumber,
+    legalName: String(data.legal_name || data.business_name || data.trade_name || "").trim(),
+    status: status || "Active"
+  };
+}
+
+async function verifyUdyam(udyam) {
+  const idNumber = String(udyam || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, "");
+  if (!/^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/.test(idNumber)) {
+    throw providerError("Enter the Udyam number as UDYAM-TS-00-0000000.", 400);
+  }
+  if (!surepassToken()) {
+    throw providerError("Udyam verification is not configured. Add SUREPASS_TOKEN.", 503);
+  }
+  const result = await surepassFirst(
+    ["/api/v1/corporate/udyam", "/api/v1/udyam/udyam", "/api/v1/corporate/udyog-aadhaar"],
+    { id_number: idNumber }
+  );
+  const data = surepassData(result?.payload);
+  if (!result?.response?.ok || result?.payload?.success === false) {
+    throw surepassFailure(result?.payload, "Udyam number could not be verified.", result?.response);
+  }
+  return {
+    udyam: idNumber,
+    enterpriseName: String(data.enterprise_name || data.name_of_enterprise || data.name || "").trim(),
+    status: String(data.status || "verified").trim()
+  };
+}
+
+async function verifyFssai(fssai) {
+  const idNumber = String(fssai || "").replace(/\D/g, "");
+  if (!/^\d{14}$/.test(idNumber)) {
+    throw providerError("Enter the 14-digit FSSAI license number.", 400);
+  }
+  if (!surepassToken()) {
+    throw providerError("FSSAI verification is not configured. Add SUREPASS_TOKEN.", 503);
+  }
+  const result = await surepassFirst(["/api/v1/corporate/fssai", "/api/v1/fssai"], { id_number: idNumber });
+  const data = surepassData(result?.payload);
+  if (!result?.response?.ok || result?.payload?.success === false) {
+    throw surepassFailure(result?.payload, "FSSAI license could not be verified.", result?.response);
+  }
+  const expiry = parseIsoDate(data.expiry_date || data.valid_upto || data.doe);
+  if (expiry && dateIsPast(expiry)) {
+    throw providerError("This FSSAI license has expired.", 422);
+  }
+  return {
+    fssai: idNumber,
+    companyName: String(data.company_name || data.firm_name || data.name || "").trim(),
+    expiry: expiry || null,
+    status: String(data.status || "verified").trim()
+  };
+}
+
 async function getRegistrationIdentity(userId) {
   await ensureProviderKycIdentity();
   const rows = await query(
@@ -1162,6 +1331,10 @@ module.exports = {
   verifyPanNumber,
   verifyBankAccount,
   verifyVehicleRc,
+  verifyDrivingLicense,
+  verifyGstin,
+  verifyUdyam,
+  verifyFssai,
   getRegistrationIdentity,
   getCompletedProviderKycIdentity,
   getProviderBankStatus
