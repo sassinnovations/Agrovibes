@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { fetchMapsConfig } from "../../api/places";
 import { useAuth } from "../../auth/AuthContext";
@@ -11,6 +11,7 @@ import {
 import { LocationMapPicker, reverseGeocodeLocation } from "../../components/profile/LocationMapPicker";
 import { useProviderJourney } from "../../components/provider/useProviderJourney";
 import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
+import { getWebRentalCartCount, subscribeWebRentalCart } from "./rentalCart";
 import "./RentalsPortal.css";
 
 const SHORTCUTS = [
@@ -83,6 +84,7 @@ export function RentalsPortalPage() {
   const locationManuallyChanged = useRef(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const cartCount = useSyncExternalStore(subscribeWebRentalCart, getWebRentalCartCount, () => 0);
   const [bookings, setBookings] = useState<CustomerRentalBooking[]>([]);
   const [clock, setClock] = useState(Date.now());
   const [payError, setPayError] = useState("");
@@ -262,12 +264,13 @@ export function RentalsPortalPage() {
             <span className="rentals-portal__location-value">{location}</span>
           </span>
         </button>
-        <Link className="rentals-cart" to={place("cart")} aria-label="Cart">
+        <Link className="rentals-cart" to={place("cart")} aria-label={`Cart, ${cartCount} ${cartCount === 1 ? "item" : "items"}`}>
           <svg viewBox="0 0 24 24" aria-hidden>
             <path d="M6 6h15l-1.5 9h-12L5 3H2" />
             <circle cx="9" cy="20" r="1.4" />
             <circle cx="18" cy="20" r="1.4" />
           </svg>
+          {cartCount > 0 ? <span className="rentals-cart__count" aria-hidden="true">{cartCount > 99 ? "99+" : cartCount}</span> : null}
         </Link>
         <Link className="rentals-provider" to={journey.to}>Become a Provider</Link>
       </header>

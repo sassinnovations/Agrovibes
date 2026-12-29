@@ -1,4 +1,24 @@
 const STORAGE_KEY = "cropvibe.rental.cart.v1";
+const CART_CHANGED_EVENT = "cropvibe:rental-cart-changed";
+
+export function getWebRentalCartCount() {
+  return readWebRentalCart().reduce((total, line) => {
+    const quantity = Number(line.quantity);
+    return total + (Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0);
+  }, 0);
+}
+
+export function subscribeWebRentalCart(onChange: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY || event.key === null) onChange();
+  };
+  window.addEventListener(CART_CHANGED_EVENT, onChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(CART_CHANGED_EVENT, onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
 
 export type WebRentalCartLine = {
   lineId?: string;
@@ -36,6 +56,7 @@ export function readWebRentalCart(): WebRentalCartLine[] {
 
 export function writeWebRentalCart(lines: WebRentalCartLine[]) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(lines));
+  window.dispatchEvent(new Event(CART_CHANGED_EVENT));
 }
 
 export function addWebRentalCart(line: WebRentalCartLine) {
