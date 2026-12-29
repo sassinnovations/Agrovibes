@@ -69,6 +69,7 @@ export function RentalCartPage() {
   const [mapOpen, setMapOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<(typeof PAYMENT_METHODS)[number]["id"] | "">("");
   const [busy, setBusy] = useState(false);
+  const [redirectUrl, setRedirectUrl] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0), [lines]);
@@ -98,6 +99,19 @@ export function RentalCartPage() {
   }, [payEmail, profileEmail]);
 
   useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setBusy(false);
+        setRedirectUrl("");
+        setDone("");
+        setLines(readWebRentalCart());
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
+  useEffect(() => {
     const status = params.get("payu");
     const txnid = params.get("txnid");
     if (!token || !status || !txnid) return;
@@ -107,6 +121,8 @@ export function RentalCartPage() {
         const result = await fetchPayUStatus(token, txnid);
         if (!active) return;
         if (result.payment.status === "refund_required" || status === "refund_initiated") {
+          clearWebRentalCart();
+          setLines([]);
           setError("Payment arrived after your reservation expired and the slot was taken. A refund has been initiated.");
           return;
         }
@@ -131,6 +147,7 @@ export function RentalCartPage() {
   const clear = () => {
     clearWebRentalCart();
     setLines([]);
+    setRedirectUrl("");
     setDone("");
   };
 
@@ -159,6 +176,7 @@ export function RentalCartPage() {
       }
       setBusy(true);
       setError("");
+      let isRedirecting = false;
       try {
         const started = await startBookingPayment(token, bookingPayment.id, {
           method: paymentMethod,
@@ -167,11 +185,14 @@ export function RentalCartPage() {
           firstname: user?.fullName?.trim() || "Customer",
           phone: user?.phone || ""
         });
+        isRedirecting = true;
+        setRedirectUrl(started.startUrl);
+        setDone("Redirecting to PayU checkout…");
         window.location.assign(started.startUrl);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not start payment.");
       } finally {
-        setBusy(false);
+        if (!isRedirecting) setBusy(false);
       }
       return;
     }
@@ -203,6 +224,7 @@ export function RentalCartPage() {
     }
     setBusy(true);
     setError("");
+    let isRedirecting = false;
     try {
       const reserved = await reserveCartCheckout(token, {
         items: lines.map((line) => ({
@@ -224,13 +246,14 @@ export function RentalCartPage() {
         setError("Slots were reserved, but PayU checkout could not start. Open My Bookings to pay.");
         return;
       }
-      clearWebRentalCart();
-      setLines([]);
+      isRedirecting = true;
+      setRedirectUrl(reserved.payment.startUrl);
+      setDone("Slots reserved. Redirecting to PayU checkout…");
       window.location.assign(reserved.payment.startUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not reserve slots for checkout.");
     } finally {
-      setBusy(false);
+      if (!isRedirecting) setBusy(false);
     }
   };
 
@@ -250,10 +273,22 @@ export function RentalCartPage() {
         </button> : <span className="cart-page__round-spacer" aria-hidden />}
       </header>
 
-      {done ? <p className="cart-page__done">{done}</p> : null}
+      {done ? (
+        <p className="cart-page__done">
+          {done}
+          {redirectUrl ? (
+            <>
+              {" "}
+              <a href={redirectUrl}>Open PayU checkout</a>
+              {" · "}
+              <Link to="/rentals">My Bookings</Link>
+            </>
+          ) : null}
+        </p>
+      ) : null}
       {isBookingPayment && bookingLoading ? <p className="cart-page__empty">Loading booking details…</p> : null}
       {isBookingPayment && !bookingLoading && !bookingPayment && !done ? <p className="cart-page__empty">Booking not found. Return to Rentals and try again.</p> : null}
-      {!isBookingPayment && lines.length === 0 && !done ? <p className="cart-page__empty">Your cart is empty.</p> : null}
+      {!isBookingPayment && lines.length === 0 && !done && !redirectUrl ? <p className="cart-page__empty">Your cart is empty.</p> : null}
 
       {!isBookingPayment ? lines.map((line) => {
         const key = line.lineId || line.listingId;
@@ -473,7 +508,7 @@ export function RentalCartPage() {
               <b>{rupee(subtotal)}</b>
             </p>
             <button type="button" onClick={() => void createBooking()} disabled={busy}>
-              {busy ? "Reserving & Opening PayU…" : "Proceed to Checkout"}
+              {redirectUrl ? "Opening PayU…" : busy ? "Reserving & Opening PayU…" : "Proceed to Checkout"}
             </button>
           </footer>
         </>

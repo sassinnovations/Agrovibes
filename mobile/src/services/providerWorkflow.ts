@@ -364,8 +364,9 @@ export async function submitProviderRegistrationForApproval(token?: string | nul
   if (!draft?.phoneOtpVerified) {
     throw new Error("Verify the mobile number with OTP before submitting.");
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(draft?.email || "").trim())) {
-    throw new Error("Enter the email from your basic details.");
+  const email = String(draft?.email || "").trim();
+  if ((isBusiness || email) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("Enter a valid email, or leave it blank for individual registration.");
   }
   if (!draft?.digilockerVerified) {
     throw new Error("Verify Aadhaar with DigiLocker before submitting.");

@@ -12103,9 +12103,10 @@ router.post("/v1/provider/kyc/submit", authRequired, async (req, res) => {
       res.status(400).json({ message: "Enter a valid GST number" });
       return;
     }
-    const email = isDeliverableUserEmail(req.body?.email);
-    if (!email) {
-      res.status(400).json({ message: "Enter a valid email on the basic details form." });
+    const emailInput = String(req.body?.email || "").trim();
+    const email = isDeliverableUserEmail(emailInput) || null;
+    if ((registrationType === "business" || emailInput) && !email) {
+      res.status(400).json({ message: "Enter a valid email, or leave it blank for individual registration." });
       return;
     }
     const phone = normalizeIndiaPhone(req.body?.phone) || String(req.body?.phone || "").trim().slice(0, 40) || null;
