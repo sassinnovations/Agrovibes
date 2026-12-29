@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   bookPublicRental,
   fetchPublicRentals,
@@ -12,6 +12,22 @@ import { machinerySubForListing, portalCategoryForListing, RENTAL_CATEGORIES, re
 import { addWebRentalCart } from "./rentalCart";
 import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
 import "./RentalsPortal.css";
+
+const categoryIcons: Record<string, string> = {
+  drivers: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 9c0-5 3.5-7 8-7s8 2 8 7",
+  drone: "M8 8 16 16M16 8 8 16M5 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm14 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM5 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm14 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  machinery: "M3 16h18M6 16v-5h10l3 5M9 11l2-5h5l1 5M7 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm11 0a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+  land: "M3 18c5-5 13-5 18 0M3 22c5-5 13-5 18 0M12 13V6M12 9c-4 0-6-2-7-6 5 0 7 3 7 6Zm0 2c0-4 3-7 8-8-1 5-4 8-8 8Z",
+  labour: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c0-5 4-7 8-7s8 2 8 7",
+  soil: "M9 3h6M10 3v7L4 20h16l-6-10V3M7 15h10",
+  transplanting: "M12 21V10M12 13C7 13 5 10 4 5c5 0 8 3 8 8Zm0 2c0-5 3-8 8-10-1 6-4 10-8 10Z",
+  warehouse: "M3 10 12 3l9 7v11H3ZM8 21V12h8v9M8 16h8"
+};
+
+function listingPrice(row: PublicRentalListing) {
+  const value = Number(String(row.dailyRate ?? "").replace(/[^0-9.]/g, ""));
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
 
 function rateLabel(row: PublicRentalListing) {
   const amount = Number(String(row.dailyRate ?? "").replace(/[^0-9.]/g, ""));
@@ -73,7 +89,8 @@ export function RentalCategoryPage() {
   const { token, user } = useAuth();
   const navigate = useNavigate();
   const { categoryId = "all" } = useParams();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const routeLocation = useLocation();
   const savedPlace = readRentalPlace();
   const location = params.get("location") || savedPlace?.label || user?.locationLabel?.trim() || "Add location";
   // `sub` is only meaningful for machinery. Ignore stale category filters that
@@ -174,8 +191,40 @@ export function RentalCategoryPage() {
     };
   }, [token, bookRow, bookDate]);
 
+  const allFilter = params.get("filter") || "all";
+  const allQuery = params.get("q") || "";
+  const maxPrice = params.get("maxPrice") || "";
+  const sort = params.get("sort") || "nearest";
+  const updateFilter = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (!value || (key === "filter" && value === "all") || (key === "sort" && value === "nearest")) next.delete(key);
+    else next.set(key, value);
+    setParams(next, { replace: true });
+  };
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    rows.forEach((row) => {
+      const key = portalCategoryForListing(row.category, row.title);
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return counts;
+  }, [rows]);
+
   const listings = useMemo(() => {
-    if (!category) return rows;
+    if (!category) {
+      const needle = allQuery.trim().toLowerCase();
+      return rows.filter((row) => {
+        if (allFilter !== "all" && portalCategoryForListing(row.category, row.title) !== allFilter) return false;
+        if (needle && ![row.title, row.category, row.providerName, row.locationLabel].some((value) => value?.toLowerCase().includes(needle))) return false;
+        const price = listingPrice(row);
+        return !maxPrice || (price != null && price <= Number(maxPrice));
+      }).sort((a, b) => {
+        if (sort === "price") return (listingPrice(a) ?? Infinity) - (listingPrice(b) ?? Infinity);
+        if (sort === "newest") return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+        const distance = (row: PublicRentalListing) => row.distanceKm == null || row.distanceKm === "" ? Infinity : Number(row.distanceKm);
+        return distance(a) - distance(b);
+      });
+    }
     return rows.filter((row) => {
       if (portalCategoryForListing(row.category, row.title) !== category.id) return false;
       if (category.id === "machinery" && machinerySub) {
@@ -183,7 +232,7 @@ export function RentalCategoryPage() {
       }
       return true;
     });
-  }, [category, machinerySub, rows]);
+  }, [category, machinerySub, rows, allFilter, allQuery, maxPrice, sort]);
 
   const openBookNow = (row: PublicRentalListing) => {
     if (!token) {
@@ -326,11 +375,11 @@ export function RentalCategoryPage() {
   };
 
   return (
-    <section className="rentals-portal">
-      <Link className="rentals-back" to={category ? `/rentals/all${search}` : `/rentals${search}`}>
+    <section className={category ? "rentals-portal" : "rentals-portal rentals-all"}>
+      <Link className="rentals-back" to={category ? `/rentals/all${typeof routeLocation.state?.allRentalsSearch === "string" && routeLocation.state.allRentalsSearch.startsWith("?") ? routeLocation.state.allRentalsSearch : search}` : `/rentals${search}`}>
         Back
       </Link>
-      <h2>
+      {category ? <h2>
         {category
           ? machinerySub === "tractors"
             ? "Tractors"
@@ -340,30 +389,68 @@ export function RentalCategoryPage() {
                 ? "Implements"
                 : category.title
           : "All rentals"}
-      </h2>
-      <p className="rentals-category-intro">{category ? category.blurb : `Showing approved rentals near ${location}. Choose an item to see its rate and request a time.`}</p>
+      </h2> : (
+        <header className="rentals-all__header">
+          <div>
+            <span className="rentals-all__kicker">Rental marketplace</span>
+            <h1>Explore all rentals</h1>
+            <p>Find equipment and farm services from providers near you.</p>
+          </div>
+          <div className="rentals-all__location">
+            <span>Selected area</span>
+            <strong>{location}</strong>
+          </div>
+        </header>
+      )}
+      {category ? <p className="rentals-category-intro">{category ? category.blurb : `Showing approved rentals near ${location}. Choose an item to see its rate and request a time.`}</p> : null}
       {error ? <p className="rentals-error">{error}</p> : null}
       {notice ? <p className="rentals-note">{notice}</p> : null}
 
       {!category ? (
-        <div className="rentals-grid">
-          {RENTAL_CATEGORIES.map((item) => (
-            <Link
-              key={item.id}
-              className="rentals-tile"
-              style={{ backgroundImage: `linear-gradient(180deg, transparent 30%, rgba(0,0,0,0.72)), url(${item.image})` }}
-              to={`/rentals/${item.id}${search}`}
-            >
-              <span>{item.title}</span>
-            </Link>
-          ))}
-        </div>
+        <>
+          <div className="rentals-all__section-title"><h2>Browse categories</h2><span>Open a category</span></div>
+          <div className="rentals-all__categories" aria-label="Rental categories">
+            <button type="button" className={allFilter === "all" ? "is-active" : ""} aria-pressed={allFilter === "all"} onClick={() => updateFilter("filter", "all")}>
+              <span className="rentals-all__icon" aria-hidden>▦</span><span>All categories</span><b>{loading ? "–" : rows.length}</b>
+            </button>
+            {RENTAL_CATEGORIES.map((item) => (
+              <Link key={item.id} to={`/rentals/${item.id}${search}`} state={{ allRentalsSearch: `?${params.toString()}` }}>
+                <span className="rentals-all__icon" aria-hidden><svg viewBox="0 0 24 24"><path d={categoryIcons[item.id]} /></svg></span>
+                <span>{item.title}</span><b>{loading ? "–" : categoryCounts[item.id] || 0}</b>
+              </Link>
+            ))}
+          </div>
+          <div className="rentals-all__filters">
+            <label>Search rentals<input value={allQuery} onChange={(e) => updateFilter("q", e.target.value)} placeholder="Search equipment or provider" /></label>
+            <label>Category<select value={allFilter} onChange={(e) => updateFilter("filter", e.target.value)}>
+              <option value="all">All categories</option>
+              {RENTAL_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select></label>
+            <label>Maximum price<select value={maxPrice} onChange={(e) => updateFilter("maxPrice", e.target.value)}>
+              <option value="">Any price</option>
+              {[500, 1000, 2500, 5000].map((price) => <option key={price} value={price}>₹{price.toLocaleString("en-IN")}</option>)}
+            </select></label>
+            <label>Sort by<select value={sort} onChange={(e) => updateFilter("sort", e.target.value)}>
+              <option value="nearest">Nearest first</option><option value="price">Lowest price</option><option value="newest">Newest first</option>
+            </select></label>
+          </div>
+          <div className="rentals-all__section-title">
+            <h2>Available listings</h2><span>{loading ? "Loading…" : `${listings.length} found`}</span>
+          </div>
+          {(allQuery || allFilter !== "all" || maxPrice || sort !== "nearest") ? <button type="button" className="rentals-all__reset" onClick={() => {
+            const next = new URLSearchParams(params);
+            ["q", "filter", "maxPrice", "sort"].forEach((key) => next.delete(key));
+            setParams(next, { replace: true });
+          }}>Clear filters</button> : null}
+        </>
       ) : null}
 
       {loading ? <p className="rentals-note">Loading approved listings…</p> : null}
       {!loading && listings.length === 0 ? (
         <p className="rentals-note">
-          No approved listings within your area yet. A listing appears here after admin approval, and only when you are inside the 5–10 km distance the provider posted.
+          {!category && (allQuery || allFilter !== "all" || maxPrice)
+            ? "No listings match these filters. Try clearing them or changing your search."
+            : "No approved listings in your area yet. Listings appear when you are within the provider’s service radius."}
         </p>
       ) : null}
       <div className="rentals-list">
@@ -390,7 +477,7 @@ export function RentalCategoryPage() {
               {row.distanceKm != null && row.distanceKm !== "" ? <span>{row.distanceKm} km away</span> : null}
             </div>
             <div className="rentals-card__rate">{rateLabel(row)}</div>
-            {Number(row.providerUserId) === Number(user?.id) ? (
+            {Number(row.providerUserId) > 0 && Number(row.providerUserId) === Number(user?.id) ? (
               <p className="rentals-note">This is your listing. You can book other providers only.</p>
             ) : (
               <div className="rentals-card__row">

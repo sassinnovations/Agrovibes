@@ -6,12 +6,15 @@ import {
   bookingStatusLabel,
   cancelRentalBooking,
   fetchMyRentalBookings,
+  fetchPublicRentals,
+  type PublicRentalListing,
   type CustomerRentalBooking
 } from "../../api/rentals";
 import { LocationMapPicker, reverseGeocodeLocation } from "../../components/profile/LocationMapPicker";
 import { useProviderJourney } from "../../components/provider/useProviderJourney";
+import { machinerySubForListing, portalCategoryForListing } from "./rentalCatalog";
 import { readRentalPlace, writeRentalPlace } from "./rentalPlace";
-import { getWebRentalCartCount, subscribeWebRentalCart } from "./rentalCart";
+import { clearWebRentalCart, getWebRentalCartCount, subscribeWebRentalCart } from "./rentalCart";
 import "./RentalsPortal.css";
 
 const SHORTCUTS = [
@@ -85,6 +88,7 @@ export function RentalsPortalPage() {
   const [mapOpen, setMapOpen] = useState(false);
   const [query, setQuery] = useState("");
   const cartCount = useSyncExternalStore(subscribeWebRentalCart, getWebRentalCartCount, () => 0);
+  const [listings, setListings] = useState<PublicRentalListing[] | null>(null);
   const [bookings, setBookings] = useState<CustomerRentalBooking[]>([]);
   const [clock, setClock] = useState(Date.now());
   const [payError, setPayError] = useState("");
@@ -141,6 +145,39 @@ export function RentalsPortalPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    setListings(null);
+    fetchPublicRentals(token, { lat, lng })
+      .then((data) => {
+        if (active) setListings((data.listings || []).filter((row) => String(row.status || "").toLowerCase() === "approved"));
+      })
+      .catch(() => {
+        if (active) setListings(null);
+      });
+    return () => { active = false; };
+  }, [token, lat, lng]);
+
+  const listingCounts = useMemo(() => {
+    if (!listings) return null;
+    const counts: Record<string, number> = {};
+    for (const row of listings) {
+      const category = portalCategoryForListing(row.category, row.title);
+      counts[category] = (counts[category] || 0) + 1;
+      if (category === "machinery") {
+        const sub = machinerySubForListing(row.category, row.title);
+        counts[sub] = (counts[sub] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [listings]);
+
+  const countBadge = (id: string) => listingCounts ? (
+    <b className="rentals-listing-count" aria-label={`${listingCounts[id] || 0} listings`}>
+      {listingCounts[id] || 0}
+    </b>
+  ) : null;
+
   const reloadBookings = async () => {
     if (!token) return;
     try {
@@ -170,9 +207,11 @@ export function RentalsPortalPage() {
     const status = params.get("payu");
     if (!status) return;
     if (status === "success") {
+      clearWebRentalCart();
       setPayNotice("Payment verified. Your booking is confirmed.");
       void reloadBookings();
     } else if (status === "refund_initiated") {
+      clearWebRentalCart();
       setPayError("Your payment arrived after the reservation expired and the slot was taken. A refund has been initiated.");
       void reloadBookings();
     } else {
@@ -325,7 +364,7 @@ export function RentalsPortalPage() {
             to={place(item.categoryId, item.categoryId === "machinery" ? item.id : undefined)}
           >
             <img src={item.image} alt="" />
-            <span>{item.title}</span>
+            <span className="rentals-photo__label"><strong>{item.title}</strong>{countBadge(item.categoryId === "machinery" ? item.id : item.categoryId)}</span>
           </Link>
         ))}
       </div>
@@ -337,7 +376,8 @@ export function RentalsPortalPage() {
         {SHORTCUTS.map((item) => (
           <Link key={item.id} className="rentals-shortcut" to={place(item.id)}>
             <ShortcutIcon name={item.icon} />
-            {item.label}
+            <span>{item.label}</span>
+            {countBadge(item.id)}
           </Link>
         ))}
       </div>

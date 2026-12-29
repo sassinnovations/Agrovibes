@@ -202,13 +202,12 @@ export function JoinProviderPage() {
     : draft.fullName.trim().length > 1 &&
       draft.phone.trim().length >= 10 &&
       draft.phoneOtpVerified &&
-      isValidEmail(draft.email) &&
+      emailOk &&
       draft.street.trim().length > 0 &&
       draft.village.trim().length > 0 &&
       draft.district.trim().length > 0 &&
       draft.state.trim().length > 0 &&
-      draft.pinCode.length === 6 &&
-      emailOk;
+      draft.pinCode.length === 6;
   const panOk = /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(draft.panNumber);
 
   const sendOtp = async () => {
@@ -378,8 +377,8 @@ export function JoinProviderPage() {
       setError("Verify Aadhaar with DigiLocker before submitting.");
       return;
     }
-    if (!isValidEmail(draft.email)) {
-      setError("Enter the email from your basic details.");
+    if ((isBusiness || draft.email.trim()) && !isValidEmail(draft.email)) {
+      setError("Enter a valid email, or leave it blank for individual registration.");
       return;
     }
     if (draft.gstNumber.trim() && !gstOk(draft.gstNumber)) {
