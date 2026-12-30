@@ -45,11 +45,13 @@ export async function verifyListingProof(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  })) as { verified: Record<string, unknown> };
+  }, 90_000)) as { verified: Record<string, unknown> };
 }
 
-export async function uploadListingProofFile(token: string, file: File) {
+export async function uploadListingProofFile(token: string, file: File, categoryKey: string, proofId: string) {
   const form = new FormData();
+  form.append("categoryKey", categoryKey);
+  form.append("proofId", proofId);
   form.append("file", file, file.name);
   return (await fetchWithAuth(`${API_BASE_URL}/v1/listing-proofs/files`, token, { method: "POST", body: form }, 120_000)) as {
     file: { id: number; mimeType: string; filename: string };
@@ -65,7 +67,7 @@ export async function resubmitListingProofs(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ proofs })
-  });
+  }, 90_000);
 }
 
 export function proofGap(requirements: ListingProofRequirements | null, draft: ListingProofDraft) {
@@ -84,7 +86,7 @@ export function proofGap(requirements: ListingProofRequirements | null, draft: L
     if (!ok) return `Add ${group.label}.`;
   }
   for (const item of requirements.items) {
-    if (item.verify && String(draft.fields[item.id] || "").trim() && draft.checks[item.id] !== "verified") {
+    if (item.verify && String(draft.fields[item.id] || "").trim() && !["verified", "manual_review"].includes(draft.checks[item.id])) {
       return `Verify ${item.label} before submitting.`;
     }
   }

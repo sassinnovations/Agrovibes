@@ -799,9 +799,13 @@ export function ProviderNewListingPage() {
               channel={channel}
               title={equipmentName}
               draft={proofDraft}
-              onChange={setProofDraft}
+              onChange={(next) => {
+                if (error && error === proofGap(proofRequirements, proofDraft)) setError("");
+                setProofDraft(next);
+              }}
               listingPhotoName={photoFile?.name}
               listingPhotoSize={photoFile?.size}
+              hideGap={Boolean(error) && error === proofGap(proofRequirements, proofDraft)}
             />
           ) : null}
         </div>

@@ -135,7 +135,7 @@ export async function submitProviderListing(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  })) as { listing: ProviderListing };
+  }, 90_000)) as { listing: ProviderListing };
 }
 
 export type ProviderBooking = {

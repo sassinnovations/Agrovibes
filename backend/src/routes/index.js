@@ -13475,29 +13475,12 @@ router.post("/v1/listing-proofs/verify", authRequired, async (req, res) => {
   try {
     const kind = String(req.body?.kind || "").trim().toLowerCase();
     const idNumber = String(req.body?.idNumber || "").trim();
-    if (kind === "rc") {
-      res.json({ verified: await providerKycIdentity.verifyVehicleRc(idNumber) });
-      return;
-    }
-    if (kind === "dl") {
-      res.json({
-        verified: await providerKycIdentity.verifyDrivingLicense(idNumber, req.body?.dob, req.body?.vehicleClass)
-      });
-      return;
-    }
-    if (kind === "gstin") {
-      res.json({ verified: await providerKycIdentity.verifyGstin(idNumber) });
-      return;
-    }
-    if (kind === "udyam") {
-      res.json({ verified: await providerKycIdentity.verifyUdyam(idNumber) });
-      return;
-    }
-    if (kind === "fssai") {
-      res.json({ verified: await providerKycIdentity.verifyFssai(idNumber) });
-      return;
-    }
-    res.status(400).json({ message: "Choose RC, driving license, GSTIN, Udyam, or FSSAI." });
+    res.json({
+      verified: await listingProofs.runProofCheck(kind, idNumber, {
+        dob: req.body?.dob,
+        vehicleClass: req.body?.vehicleClass
+      })
+    });
   } catch (error) {
     sendProofError(res, error, "This number could not be verified.");
   }
@@ -13511,7 +13494,10 @@ router.post("/v1/listing-proofs/files", authRequired, (req, res) => {
         return;
       }
       const userId = Number(req.user.userId);
-      const saved = await listingProofs.saveProofFile(userId, req.file);
+      const saved = await listingProofs.saveProofFile(userId, req.file, {
+        categoryKey: req.body?.categoryKey,
+        proofId: req.body?.proofId
+      });
       res.status(201).json({ file: { id: saved.id, mimeType: saved.mimeType, filename: saved.filename } });
     } catch (error) {
       sendProofError(res, error, "The proof file could not be uploaded.");

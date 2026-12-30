@@ -341,15 +341,23 @@ function aadhaarFromXml(xml) {
   return { name, last4, dob };
 }
 
+function surepassUnavailable(payload, response) {
+  const status = Number(response?.status || payload?.status_code || 0);
+  const message = String(payload?.message || payload?.data?.remarks || "");
+  if ([401, 402, 403, 404, 429].includes(status) || status >= 500) return true;
+  return /scope|not valid for this api|not enabled|not subscribed|access denied|permission|insufficient|low balance|balance (is )?(low|exhausted)|out of credits?|quota|token\(signature\)|backend (is )?down|service unavailable|try again later/i.test(message);
+}
+
 function surepassFailure(payload, fallback, response) {
   const message = String(payload?.message || payload?.data?.remarks || "").trim();
-  if (/scope|not valid for this api/i.test(message)) {
-    return providerError(
-      "Surepass has not enabled this API for the current token. Turn on the required Surepass APIs in the production console, then submit again.",
-      422
-    );
-  }
-  return providerError(message || fallback, 422);
+  const error = /scope|not valid for this api/i.test(message)
+    ? providerError(
+        "Surepass has not enabled this API for the current token. Turn on the required Surepass APIs in the production console, then submit again.",
+        422
+      )
+    : providerError(message || fallback, 422);
+  if (surepassUnavailable(payload, response)) error.unavailable = true;
+  return error;
 }
 
 function digioAuthHeader() {
@@ -1097,7 +1105,7 @@ function validIsoDate(year, month, day) {
   const y = Number(year);
   const m = Number(month);
   const d = Number(day);
-  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return "";
+  if (!y || m < 1 || m > 12 || d < 1 || d > new Date(Date.UTC(y, m, 0)).getUTCDate()) return "";
   return `${String(y).padStart(4, "0")}-${padDatePart(m)}-${padDatePart(d)}`;
 }
 
@@ -1135,11 +1143,12 @@ function vehicleClassMatches(requested, classes) {
   const want = String(requested || "").trim().toUpperCase();
   if (!want || !classes.length) return true;
   const text = classes.join(" ").toUpperCase();
-  if (want === "TRACTOR") return /TRACTOR|TRCTOR|\bTR\b|LMV-TR|LMVTR/.test(text);
-  if (want === "HMV" || want.includes("HMV") || want === "TRANS" || want.includes("TRAILER")) {
-    return /HMV|TRANS|HTV|HEAVY|TRAILER/.test(text);
-  }
-  if (want === "LMV") return /LMV|LIGHT MOTOR|LIGHT/.test(text);
+  const heavy = /HMV|HGV|HPMV|HTV|TRANS|HEAVY|TRAILER/.test(text);
+  const light = /LMV|LIGHT/.test(text);
+  // An LMV licence covers agricultural tractors in India.
+  if (want === "TRACTOR") return light || /TRAC|TRCTOR|\bTR\b|LMVTR/.test(text);
+  if (want.includes("HMV") || want === "TRANS" || want.includes("TRAILER")) return heavy;
+  if (want === "LMV") return light || heavy;
   return text.includes(want);
 }
 
@@ -1178,21 +1187,24 @@ async function verifyDrivingLicense(dlNumber, dob, vehicleClass) {
   for (const body of attempts) {
     result = await surepassFirst(["/api/v1/driving-license/driving-license", "/api/v1/driving-license"], body);
     if (result?.response?.ok && result?.payload?.success !== false) break;
-    const message = String(result?.payload?.message || result?.payload?.data?.remarks || "");
-    if (/scope|not valid for this api|not configured|token/i.test(message)) break;
+    if (surepassUnavailable(result?.payload, result?.response)) break;
   }
   const data = surepassData(result?.payload);
   if (!result?.response?.ok || result?.payload?.success === false) {
     throw surepassFailure(result?.payload, "Driving license could not be verified. Check the license number and the date of birth printed on it.", result?.response);
   }
-  const expiry = parseIsoDate(
-    data.doe || data.expiry_date || data.valid_till || data.transport_doe || data.non_transport_doe || data.valid_upto
-  );
+  // Surepass reports an unused validity period as 1800-01-01, so keep the latest real date.
+  const expiry =
+    [data.doe, data.expiry_date, data.valid_till, data.transport_doe, data.non_transport_doe, data.valid_upto]
+      .map(parseIsoDate)
+      .filter((date) => date && date > "1900-01-01")
+      .sort()
+      .pop() || "";
   if (expiry && dateIsPast(expiry)) {
     throw providerError("This driving license has expired.", 422);
   }
   const status = String(data.license_status || data.status || data.dl_status || "").trim();
-  if (status && /expired|inactive|suspend|cancel|invalid/i.test(status) && !/active|valid/i.test(status)) {
+  if (status && /expired|inactive|suspend|cancel|invalid/i.test(status)) {
     throw providerError(`This driving license is ${status}.`, 422);
   }
   const classes = classList(data);
@@ -1373,6 +1385,7 @@ module.exports = {
   verifyBankAccount,
   verifyVehicleRc,
   parseIsoDate,
+  dateIsPast,
   verifyDrivingLicense,
   verifyGstin,
   verifyUdyam,

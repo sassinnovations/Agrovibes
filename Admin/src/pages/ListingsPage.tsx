@@ -402,7 +402,13 @@ export function ListingsPage() {
               ))}
               {proofs?.checks.map((check) => (
                 <p key={check.id}>
-                  {check.kind.toUpperCase()} check: {check.status}
+                  {check.status === "manual_review" ? (
+                    <strong>
+                      {check.kind.toUpperCase()} was NOT verified automatically. Check this number and the uploaded documents before approving.
+                    </strong>
+                  ) : (
+                    `${check.kind.toUpperCase()} check: ${check.status}`
+                  )}
                 </p>
               ))}
               <label className="listing-modal__label" htmlFor="clearer-note">

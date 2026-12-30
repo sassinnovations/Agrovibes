@@ -1064,7 +1064,7 @@ export async function resubmitListingProofs(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ proofs })
-  });
+  }, 90_000);
 }
 
 export async function fetchProviderBookings(token: string) {
@@ -1382,11 +1382,20 @@ export async function verifyListingProof(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  })) as { verified: Record<string, unknown> };
+  }, 90_000)) as { verified: Record<string, unknown> };
 }
 
-export async function uploadListingProofFile(token: string, uri: string, filename: string, mime: string) {
+export async function uploadListingProofFile(
+  token: string,
+  uri: string,
+  filename: string,
+  mime: string,
+  categoryKey: string,
+  proofId: string
+) {
   const form = new FormData();
+  form.append("categoryKey", categoryKey);
+  form.append("proofId", proofId);
   if (Platform.OS === "web") {
     const webResp = await fetch(uri);
     const blob = await webResp.blob();
@@ -1397,7 +1406,7 @@ export async function uploadListingProofFile(token: string, uri: string, filenam
   return (await fetchWithAuth(`${API_BASE_URL}/v1/listing-proofs/files`, token, {
     method: "POST",
     body: form
-  })) as { file: { id: number; mimeType: string; filename: string } };
+  }, 90_000)) as { file: { id: number; mimeType: string; filename: string } };
 }
 
 export async function decideProviderBooking(token: string, bookingId: string | number, status: "approved" | "rejected") {
@@ -1429,7 +1438,7 @@ export async function submitProviderListing(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  })) as {
+  }, 90_000)) as {
     listing: {
       id: number;
       title: string;
@@ -1626,10 +1635,10 @@ function isRejectedSession(error: any) {
   return /jwt|signature|token|issuer|audience|subject|malformed/i.test(String(payload.error || ""));
 }
 
-export async function fetchWithAuth(url: string, token: string | null, init: RequestInit = {}) {
+export async function fetchWithAuth(url: string, token: string | null, init: RequestInit = {}, timeoutMs?: number) {
   const headers: any = { ...(init.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetchWithRetry(url, { ...init, headers });
+  const response = await fetchWithRetry(url, { ...init, headers }, timeoutMs);
   try {
     return await parseJsonOrThrow(response);
   } catch (error) {
