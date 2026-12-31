@@ -192,6 +192,8 @@ export type ProviderBlackout = {
   endDate: string;
   startTime?: string | null;
   endTime?: string | null;
+  startMinutes?: number | null;
+  endMinutes?: number | null;
   reason: string;
 };
 

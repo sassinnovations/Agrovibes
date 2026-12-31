@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { fetchProviderKycStatus, fetchProviderListings, type ProviderListing } from "../../api/providerKyc";
 import { listingImage } from "./listingImages";
+import { ProviderAvailabilityModal } from "./ProviderAvailabilityModal";
 import { listingStatusText } from "./providerStatus";
 import { usePullToRefresh } from "./usePullToRefresh";
 
@@ -14,6 +15,7 @@ export function ProviderListingsPage() {
   const [search, setSearch] = useState("");
   const [channel, setChannel] = useState("all");
   const [listingStatus, setListingStatus] = useState("all");
+  const [availListing, setAvailListing] = useState<ProviderListing | null>(null);
   const pageRef = useRef<HTMLElement>(null);
 
   const load = async () => {
@@ -74,11 +76,23 @@ export function ProviderListingsPage() {
               <div className="provider-listing-card__title"><strong>{row.title}</strong><em className={`provider-status-chip is-${String(row.status).toLowerCase()}`}>{listingStatusText(row.status)}</em></div>
               <span className="provider-listing-card__category">{row.category} · {row.channel}</span>
               {row.dailyRate != null ? <strong className="provider-inventory-card__rate">₹{Math.round(Number(String(row.dailyRate).replace(/[^0-9.]/g, "")) || 0).toLocaleString("en-IN")}{row.rateUnit ? ` / ${row.rateUnit}` : ""}</strong> : null}
+              {["rental", "services"].includes(String(row.channel || "rental").toLowerCase()) ? (
+                <div className="provider-card__actions">
+                  <button type="button" onClick={() => setAvailListing(row)}>Availability</button>
+                </div>
+              ) : null}
             </article>
           );
         })}
       </div>
       {visibleRows.length === 0 ? <div className="provider-empty"><strong>{rows.length ? "No listings match these filters" : "No listings yet"}</strong><span>{rows.length ? "Try a different search or filter." : "Start by creating your first listing."}</span>{rows.length === 0 ? <Link className="provider-btn" to="/provider/listings/new">Create a listing</Link> : null}</div> : null}
+      {token && availListing ? (
+        <ProviderAvailabilityModal
+          token={token}
+          listing={availListing}
+          onClose={() => setAvailListing(null)}
+        />
+      ) : null}
     </section>
   );
 }
