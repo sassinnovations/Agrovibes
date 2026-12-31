@@ -236,8 +236,9 @@
   position: fixed;
   inset: 0;
   z-index: 80;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 24px;
 }
 
@@ -255,7 +256,13 @@
 
 .listing-modal__card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: min(460px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color-scheme: dark;
   background: #1b1b1b;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 16px;
@@ -272,6 +279,34 @@
 
 .listing-modal__header {
   margin-bottom: 16px;
+}
+
+.listing-modal__card > * {
+  flex-shrink: 0;
+}
+
+.listing-modal__card--review {
+  overflow: hidden;
+}
+
+.listing-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-right: -8px;
+  padding-right: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: #6b6b6b transparent;
+}
+
+.listing-modal__body:focus {
+  outline: none;
+}
+
+.listing-modal__summary {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .listing-modal__back {
@@ -306,6 +341,7 @@
   width: 48px;
   height: 48px;
   border-radius: 12px;
+  flex-shrink: 0;
   background: #2c2c2c;
   overflow: hidden;
 }
@@ -346,6 +382,8 @@
 }
 
 .listing-modal__choices label {
+  position: relative;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -475,10 +513,17 @@
 
 .listing-proofs__item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.listing-proofs__item a {
+  color: #c6ff00;
 }
 
 .listing-proofs__item img {
+  display: block;
   max-width: 100%;
   max-height: 220px;
   object-fit: contain;
