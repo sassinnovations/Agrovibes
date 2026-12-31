@@ -103,6 +103,8 @@ export type ProviderListing = {
   imageUrl?: string | null;
   dailyRate?: number | string | null;
   rateUnit?: string | null;
+  proofStatus?: string | null;
+  proofNote?: string | null;
   createdAt: string;
 };
 
@@ -126,13 +128,14 @@ export async function submitProviderListing(
     locationLat?: number;
     locationLng?: number;
     radiusKm?: number;
+    proofs?: { fields: Record<string, string>; files: Record<string, number> };
   }
 ) {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/listings`, token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  })) as { listing: ProviderListing };
+  }, 90_000)) as { listing: ProviderListing };
 }
 
 export type ProviderBooking = {

@@ -1,8 +1,10 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { LocationMapPicker } from "../../components/profile/LocationMapPicker";
 import { fetchProviderKycStatus, submitProviderListing } from "../../api/providerKyc";
+import { fetchListingProofRequirements } from "../../api/listingProofs";
+import { emptyProofDraft, ListingProofFields, proofGap, type ListingProofDraft, type ListingProofRequirements } from "./ListingProofFields";
 import { uploadImageFile } from "../../api/uploads";
 import { saveListingImage } from "./listingImages";
 import {
@@ -135,6 +137,8 @@ export function ProviderNewListingPage() {
   const { token, user } = useAuth();
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>(1);
+  const [proofDraft, setProofDraft] = useState<ListingProofDraft>(emptyProofDraft());
+  const [proofRequirements, setProofRequirements] = useState<ListingProofRequirements | null>(null);
   const [channel, setChannel] = useState<ListingChannel>("Rental");
   const [selectedAsset, setSelectedAsset] = useState("");
   const [equipmentName, setEquipmentName] = useState("");
@@ -242,9 +246,21 @@ export function ProviderNewListingPage() {
           ? RATE_UNITS_SERVICE
           : RATE_UNITS_RENTAL;
 
+  const resetListingDraft = () => {
+    setEquipmentName("");
+    setDescription("");
+    setPhoto("");
+    setPhotoFile(null);
+    setProofDraft(emptyProofDraft());
+    setProofRequirements(null);
+    setDailyRate("");
+    setPriceHr("");
+  };
+
   const onChannel = (next: ListingChannel) => {
     setChannel(next);
     setSelectedAsset("");
+    resetListingDraft();
     setStep(1);
     setError("");
     setRateUnit(next === "Services" ? "Per Visit" : "Day");
@@ -286,6 +302,13 @@ export function ProviderNewListingPage() {
     if (locationLat == null || locationLng == null) return "Add the listing location.";
     return "";
   };
+
+  useEffect(() => {
+    if (!token || !selectedAssetMeta?.title) return;
+    fetchListingProofRequirements(token, selectedAssetMeta.title, channel, equipmentName)
+      .then((data) => setProofRequirements(data.requirements))
+      .catch(() => setProofRequirements(null));
+  }, [channel, equipmentName, selectedAssetMeta?.title, token]);
 
   const goNext = () => {
     setError("");
@@ -372,7 +395,7 @@ export function ProviderNewListingPage() {
 
   const publish = async () => {
     if (!token) return;
-    const gap = pricingReady() || detailsReady();
+    const gap = pricingReady() || detailsReady() || proofGap(proofRequirements, proofDraft);
     if (gap) {
       setError(gap);
       return;
@@ -412,7 +435,8 @@ export function ProviderNewListingPage() {
         locationLabel: locationLabel || [landTown, landDistrict].filter(Boolean).join(", ") || user?.locationLabel || "",
         locationLat: locationLat ?? undefined,
         locationLng: locationLng ?? undefined,
-        radiusKm: Number(radiusKm) || 10
+        radiusKm: Number(radiusKm) || 10,
+        proofs: { fields: proofDraft.fields, files: proofDraft.files }
       });
       if (imageUrl && created.listing?.id) saveListingImage(created.listing.id, imageUrl);
       else if (!photoWarning && photo && created.listing?.id) saveListingImage(created.listing.id, photo);
@@ -672,7 +696,10 @@ export function ProviderNewListingPage() {
                   key={asset.id}
                   type="button"
                   className={selected ? "provider-listing__asset is-selected" : "provider-listing__asset"}
-                  onClick={() => setSelectedAsset(asset.id)}
+                  onClick={() => {
+                    if (selectedAsset && selectedAsset !== asset.id) resetListingDraft();
+                    setSelectedAsset(asset.id);
+                  }}
                 >
                   <span>
                     <strong>{asset.title}</strong>
@@ -765,6 +792,22 @@ export function ProviderNewListingPage() {
             </ul>
           ) : null}
           {photo ? <img className="provider-card__photo" src={photo} alt="" /> : null}
+          {token ? (
+            <ListingProofFields
+              token={token}
+              category={selectedAssetMeta?.title || ""}
+              channel={channel}
+              title={equipmentName}
+              draft={proofDraft}
+              onChange={(next) => {
+                if (error && error === proofGap(proofRequirements, proofDraft)) setError("");
+                setProofDraft(next);
+              }}
+              listingPhotoName={photoFile?.name}
+              listingPhotoSize={photoFile?.size}
+              hideGap={Boolean(error) && error === proofGap(proofRequirements, proofDraft)}
+            />
+          ) : null}
         </div>
       ) : null}
 

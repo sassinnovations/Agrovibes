@@ -484,6 +484,63 @@ a.provider-flow__card {
   font-size: 18px;
 }
 
+.provider-listing__proofs {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.provider-listing__proof-file {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.provider-listing__proof-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.provider-listing__proofs label.provider-listing__proof-pick {
+  position: relative;
+  display: inline-flex;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.provider-listing__proof-pick:focus-within {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.provider-listing__proof-pick:has(input:disabled) {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.provider-listing__proofs .provider-listing__proof-pick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.provider-listing__proofs label {
+  display: grid;
+  gap: 6px;
+}
+
+.provider-listing__proofs input,
+.provider-listing__proofs select,
+.provider-listing__proofs textarea {
+  width: 100%;
+}
+
 .provider-listing__assets {
   display: grid;
   gap: 10px;

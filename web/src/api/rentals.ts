@@ -16,6 +16,7 @@ export type PublicRentalListing = {
   radiusKm?: number | string | null;
   distanceKm?: number | string | null;
   providerUserId?: number | null;
+  verified?: boolean;
 };
 
 export type CustomerRentalBooking = {

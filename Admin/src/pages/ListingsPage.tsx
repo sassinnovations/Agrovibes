@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AdminLayout } from "../components/AdminLayout";
 import { useAuth } from "../auth/AuthContext";
-import { fetchAdminListings, respondAdminListing, type AdminListingRow } from "../api/listings";
+import {
+  fetchAdminListingProofs,
+  fetchAdminListings,
+  fetchAdminProofFile,
+  requestClearerListingProof,
+  respondAdminListing,
+  type AdminListingProofs,
+  type AdminListingRow
+} from "../api/listings";
 import "./ListingsPage.css";
 
 type ListingFilter = "all" | "active" | "flagged" | "pending";
@@ -75,6 +83,9 @@ export function ListingsPage() {
   const [removing, setRemoving] = useState<AdminListingRow | null>(null);
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [proofs, setProofs] = useState<AdminListingProofs | null>(null);
+  const [proofUrls, setProofUrls] = useState<Record<number, string>>({});
+  const [clearerNote, setClearerNote] = useState("");
 
   const load = useCallback(async () => {
     if (!token || token.startsWith("local-admin-")) {
@@ -117,6 +128,16 @@ export function ListingsPage() {
     setPage(1);
   }, [filter]);
 
+  const modalOpen = Boolean(review || removing);
+  useEffect(() => {
+    if (!modalOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [modalOpen]);
+
   const setStatus = async (row: AdminListingRow, action: "approve" | "unpublish", note?: string) => {
     if (!token || token.startsWith("local-admin-")) return;
     setBusyId(row.id);
@@ -155,6 +176,38 @@ export function ListingsPage() {
     setReview(row);
     setViolation("no");
     setFormError(null);
+    setProofs(null);
+    setClearerNote("");
+    Object.values(proofUrls).forEach((url) => URL.revokeObjectURL(url));
+    setProofUrls({});
+    if (!token || token.startsWith("local-admin-")) return;
+    void fetchAdminListingProofs(token, row.id)
+      .then(async (data) => {
+        setProofs(data.proofs);
+        const next: Record<number, string> = {};
+        for (const item of data.proofs.items) {
+          if (item.kind !== "file" || !item.fileId) continue;
+          const blob = await fetchAdminProofFile(token, item.fileId);
+          next[item.fileId] = URL.createObjectURL(blob);
+        }
+        setProofUrls(next);
+      })
+      .catch(() => setProofs(null));
+  };
+
+  const askClearer = async (row: AdminListingRow) => {
+    if (!token || token.startsWith("local-admin-")) return;
+    setBusyId(row.id);
+    setFormError(null);
+    try {
+      await requestClearerListingProof(token, row.id, clearerNote);
+      setReview(null);
+      await load();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Could not request a clearer photo");
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const openRemoval = (row: AdminListingRow) => {
@@ -315,38 +368,92 @@ export function ListingsPage() {
       {review ? (
         <div className="listing-modal" role="dialog" aria-modal="true" aria-label="Listing Review">
           <button type="button" className="listing-modal__backdrop" aria-label="Close" onClick={() => setReview(null)} />
-          <section className="listing-modal__card">
+          <section className="listing-modal__card listing-modal__card--review">
             <header className="listing-modal__header">
               <button type="button" className="listing-modal__back" onClick={() => setReview(null)} aria-label="Back">
                 <BackIcon />
               </button>
               <h2>Listing Review</h2>
             </header>
-            <div className="listing-modal__hero">
-              <div className="listing-modal__avatar">
-                {review.submitterAvatarUrl ? <img src={review.submitterAvatarUrl} alt="" /> : null}
+            <div className="listing-modal__body" tabIndex={0}>
+              <div className="listing-modal__hero">
+                <div className="listing-modal__avatar">
+                  {review.submitterAvatarUrl ? <img src={review.submitterAvatarUrl} alt="" /> : null}
+                </div>
+                <div>
+                  <h3>{review.submitterName}</h3>
+                  <p>{roleLabel(review.submitterRole)}</p>
+                </div>
               </div>
-              <div>
-                <h3>{review.submitterName}</h3>
-                <p>{roleLabel(review.submitterRole)}</p>
+              <p className="listing-modal__label">SUMMARY</p>
+              <div className="listing-modal__note listing-modal__summary">{summaryText(review)}</div>
+              <div className="listing-proofs">
+                <p className="listing-modal__label">PRIVATE PROOFS</p>
+                {!proofs ? <p>No listing proofs were submitted. Legacy listings can still be approved without a Verified badge.</p> : null}
+                {proofs?.adminNote ? <p>Provider note: {proofs.adminNote}</p> : null}
+                {proofs?.items.map((item) => (
+                  <div key={item.id} className="listing-proofs__item">
+                    <strong>{item.label}</strong>
+                    {item.kind === "file" && item.fileId ? (
+                      item.mimeType === "application/pdf" ? (
+                        <a href={proofUrls[item.fileId]} target="_blank" rel="noreferrer">
+                          Open PDF
+                        </a>
+                      ) : proofUrls[item.fileId] ? (
+                        <a href={proofUrls[item.fileId]} target="_blank" rel="noreferrer" title="Open full size">
+                          <img src={proofUrls[item.fileId]} alt={item.label} />
+                        </a>
+                      ) : (
+                        <span>Loading file…</span>
+                      )
+                    ) : (
+                      <span>{item.value || "Saved"}</span>
+                    )}
+                  </div>
+                ))}
+                {proofs?.checks.map((check) => (
+                  <p key={check.id}>
+                    {check.status === "manual_review" ? (
+                      <strong>
+                        {check.kind.toUpperCase()} was NOT verified automatically. Check this number and the uploaded documents before approving.
+                      </strong>
+                    ) : (
+                      `${check.kind.toUpperCase()} check: ${check.status}`
+                    )}
+                  </p>
+                ))}
+                <label className="listing-modal__label" htmlFor="clearer-note">
+                  REQUEST A CLEARER PHOTO
+                </label>
+                <textarea
+                  id="clearer-note"
+                  className="listing-modal__note"
+                  value={clearerNote}
+                  onChange={(event) => setClearerNote(event.target.value)}
+                  placeholder="Say which document needs a clearer photo"
+                />
+                <button
+                  type="button"
+                  className="listings-btn"
+                  disabled={!proofs || busyId === review.id}
+                  onClick={() => void askClearer(review)}
+                >
+                  Request clearer photo
+                </button>
               </div>
-            </div>
-            <label className="listing-modal__label" htmlFor="listing-summary">
-              SUMMARY
-            </label>
-            <textarea id="listing-summary" className="listing-modal__note" readOnly value={summaryText(review)} />
-            <p className="listing-modal__label">VIOLATION OF POLICY?</p>
-            <div className="listing-modal__choices">
-              <label className={violation === "no" ? "is-on" : ""}>
-                <input type="radio" name="violation" checked={violation === "no"} onChange={() => setViolation("no")} />
-                <span />
-                No
-              </label>
-              <label className={violation === "yes" ? "is-on" : ""}>
-                <input type="radio" name="violation" checked={violation === "yes"} onChange={() => setViolation("yes")} />
-                <span />
-                Yes
-              </label>
+              <p className="listing-modal__label">VIOLATION OF POLICY?</p>
+              <div className="listing-modal__choices">
+                <label className={violation === "no" ? "is-on" : ""}>
+                  <input type="radio" name="violation" checked={violation === "no"} onChange={() => setViolation("no")} />
+                  <span />
+                  No
+                </label>
+                <label className={violation === "yes" ? "is-on" : ""}>
+                  <input type="radio" name="violation" checked={violation === "yes"} onChange={() => setViolation("yes")} />
+                  <span />
+                  Yes
+                </label>
+              </div>
             </div>
             {formError && !removing ? <p className="listing-modal__error">{formError}</p> : null}
             <footer className="listing-modal__footer">

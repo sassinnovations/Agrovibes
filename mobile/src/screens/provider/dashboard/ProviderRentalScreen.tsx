@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   ImageSourcePropType,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,7 +21,8 @@ import { formatProviderRate, providerCoverFor } from "./providerAssets";
 import type { ProviderTabParamList } from "../../../navigation/ProviderAppNavigator";
 import { APP_LIME, APP_TEXT, APP_TEXT_MUTED, APP_TEXT_ON_LIME } from "../../../theme/appColors";
 import { useAuth } from "../../../auth/AuthContext";
-import { fetchProviderBookings, decideProviderBooking, deleteProviderListing, updateProviderListing } from "../../../services/api";
+import { fetchProviderBookings, decideProviderBooking, deleteProviderListing, updateProviderListing, resubmitListingProofs, type ListingProofRequirements } from "../../../services/api";
+import { emptyProofDraft, ListingProofFields, proofGap, type ListingProofDraft } from "./ListingProofFields";
 import { ProviderAvailabilityModal } from "./ProviderAvailabilityModal";
 import {
   getProviderBookings,
@@ -86,6 +88,8 @@ type Listing = {
   dailyRate?: number;
   rateUnit?: string;
   bookingMode?: "instant" | "request";
+  proofStatus?: string;
+  proofNote?: string;
 };
 
 type Booking = {
@@ -213,12 +217,14 @@ function InventoryListingCard({
   listing,
   onDelete,
   onSave,
-  onManageAvailability
+  onManageAvailability,
+  onUpdateProofs
 }: {
   listing: Listing;
   onDelete: (id: string) => Promise<void>;
   onSave: (id: string, title: string, dailyRate: string) => Promise<void>;
   onManageAvailability?: (listing: Listing) => void;
+  onUpdateProofs?: (listing: Listing) => void;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -285,6 +291,13 @@ function InventoryListingCard({
           <Text style={styles.invCardSub} numberOfLines={1}>
             {listing.category} · {/^\d+$/.test(listing.id) ? (listing.bookingMode === "instant" ? "Instant Booking" : "Approval") : channelLabel}
           </Text>
+          {listing.proofStatus === "clearer_photo" ? (
+            <Pressable onPress={() => onUpdateProofs?.(listing)}>
+              <Text style={styles.invCardSub} numberOfLines={2}>
+                {listing.proofNote || "Admin asked for updated proofs. Tap to resubmit."}
+              </Text>
+            </Pressable>
+          ) : null}
 
           <View style={styles.invRowBottom}>
             <Text style={styles.invPriceText}>{rateText}</Text>
@@ -708,7 +721,9 @@ function toInventoryListing(row: ProviderListingRecord): Listing {
     pricing: [moneyLabel(row.dailyRate, row.rateUnit), `Status: ${status}`],
     dailyRate: row.dailyRate,
     rateUnit: row.rateUnit,
-    bookingMode: row.bookingMode === "instant" ? "instant" : "request"
+    bookingMode: row.bookingMode === "instant" ? "instant" : "request",
+    proofStatus: row.proofStatus,
+    proofNote: row.proofNote
   };
 }
 
@@ -717,13 +732,15 @@ function InventoryTab({
   onDelete,
   onSave,
   onAddAsset,
-  onManageAvailability
+  onManageAvailability,
+  onUpdateProofs
 }: {
   listings: Listing[];
   onDelete: (id: string) => Promise<void>;
   onSave: (id: string, title: string, dailyRate: string) => Promise<void>;
   onAddAsset: () => void;
   onManageAvailability: (listing: Listing) => void;
+  onUpdateProofs: (listing: Listing) => void;
 }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"All" | "Available" | "Pending">("All");
@@ -865,6 +882,7 @@ function InventoryTab({
             onDelete={onDelete}
             onSave={onSave}
             onManageAvailability={onManageAvailability}
+            onUpdateProofs={onUpdateProofs}
           />
         ))
       )}
@@ -1208,6 +1226,9 @@ export function ProviderRentalScreen() {
   const [liveBookings, setLiveBookings] = useState<Booking[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [availabilityListing, setAvailabilityListing] = useState<Listing | null>(null);
+  const [proofListing, setProofListing] = useState<Listing | null>(null);
+  const [proofDraft, setProofDraft] = useState<ListingProofDraft>(emptyProofDraft());
+  const [proofRequirements, setProofRequirements] = useState<ListingProofRequirements | null>(null);
 
   useEffect(() => {
     const params = route.params;
@@ -1405,6 +1426,11 @@ export function ProviderRentalScreen() {
           onSave={saveListing}
           onAddAsset={() => navigation.navigate("ProviderNewListing")}
           onManageAvailability={(listing) => setAvailabilityListing(listing)}
+          onUpdateProofs={(listing) => {
+            setProofListing(listing);
+            setProofDraft(emptyProofDraft());
+            setProofRequirements(null);
+          }}
         />
       ) : null}
       {activeTab === "bookings" ? (
@@ -1421,6 +1447,47 @@ export function ProviderRentalScreen() {
         <PaymentsTab bookings={liveBookings} onOpenPayouts={() => navigation.navigate("ProviderPayouts")} />
       ) : null}
       {activeTab === "reports" ? <ReportsTab listings={inventory} bookings={liveBookings} /> : null}
+      <Modal visible={Boolean(proofListing)} animationType="slide" onRequestClose={() => setProofListing(null)}>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, backgroundColor: BG }}>
+          {proofListing && token ? (
+            <>
+              <Text style={{ color: APP_TEXT, fontSize: 20, fontWeight: "800" }}>Update proofs</Text>
+              <ListingProofFields
+                token={token}
+                category={proofListing.category}
+                channel="Rental"
+                title={proofListing.title}
+                draft={proofDraft}
+                onChange={setProofDraft}
+                onRequirements={setProofRequirements}
+              />
+              <Pressable
+                style={styles.addAssetBtn}
+                onPress={() => {
+                  const gap = proofGap(proofRequirements, proofDraft);
+                  if (gap) {
+                    Alert.alert("Listing proofs", gap);
+                    return;
+                  }
+                  void resubmitListingProofs(token, proofListing.id, { fields: proofDraft.fields, files: proofDraft.files })
+                    .then(() => {
+                      setProofListing(null);
+                      return load();
+                    })
+                    .catch((error) => {
+                      Alert.alert("Could not resubmit proofs", error instanceof Error ? error.message : "Try again.");
+                    });
+                }}
+              >
+                <Text style={styles.addAssetText}>Resubmit proofs</Text>
+              </Pressable>
+              <Pressable onPress={() => setProofListing(null)}>
+                <Text style={{ color: APP_LIME, marginTop: 12 }}>Close</Text>
+              </Pressable>
+            </>
+          ) : null}
+        </ScrollView>
+      </Modal>
       <ProviderAvailabilityModal
         listing={availabilityListing}
         token={token}

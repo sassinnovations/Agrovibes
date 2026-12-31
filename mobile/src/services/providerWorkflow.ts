@@ -71,6 +71,8 @@ export type ProviderListingRecord = {
   rateUnit?: string;
   bookingMode?: "instant" | "request";
   rcNumber?: string;
+  proofStatus?: string;
+  proofNote?: string;
   /** Set when this phone copy has not been inserted into provider_listings. */
   serverError?: string;
 };
@@ -436,6 +438,7 @@ export async function submitListingForApproval(input: {
   locationLat?: number;
   locationLng?: number;
   radiusKm?: number;
+  proofs?: { fields: Record<string, string>; files: Record<string, number> };
   token?: string | null;
 }): Promise<string> {
   if (!input.token) {
@@ -464,7 +467,8 @@ export async function submitListingForApproval(input: {
     locationLabel: input.locationLabel,
     locationLat: input.locationLat,
     locationLng: input.locationLng,
-    radiusKm: input.radiusKm
+    radiusKm: input.radiusKm,
+    proofs: input.proofs
   });
   const serverId = Number(created?.listing?.id);
   if (!Number.isFinite(serverId) || serverId <= 0) {
@@ -585,6 +589,8 @@ export async function syncProviderListingsFromApi(token?: string | null): Promis
       rateUnit: row.rateUnit || undefined,
       bookingMode: row.bookingMode === "instant" ? "instant" : "request",
       rcNumber: row.rcNumber || rcById.get(String(row.id)) || rcByTitle.get(row.title),
+      proofStatus: row.proofStatus || undefined,
+      proofNote: row.proofNote || undefined,
       createdAt: row.createdAt
     }));
     if (token) {

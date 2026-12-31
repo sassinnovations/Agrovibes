@@ -135,6 +135,28 @@ server.listen(PORT, () => {
   }
 
   try {
+    const listingProofs = require("./listingProofs");
+    const { query } = require("./db");
+    void listingProofs.ensureListingProofTables().then(() => {
+      listingProofs.startListingProofSweep((userId, title, body, type) => {
+        void query(
+          `
+          INSERT INTO social_notifications (user_id, actor_id, type, is_read, comment_excerpt)
+          VALUES ($1, $1, $2, false, $3)
+          `,
+          [userId, String(type || "listing_proof").slice(0, 80), `${title}. ${body}`.slice(0, 500)]
+        ).catch(() => {});
+      });
+    }).catch((error) => {
+      // eslint-disable-next-line no-console
+      console.warn("[listing-proofs] table init failed:", error?.message || error);
+    });
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn("[listing-proofs] init skipped:", error?.message || error);
+  }
+
+  try {
     require("./weatherAlerts").startWeatherAlertPolling();
   } catch (error) {
     // eslint-disable-next-line no-console

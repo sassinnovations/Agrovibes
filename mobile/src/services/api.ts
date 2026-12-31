@@ -1030,6 +1030,7 @@ export async function fetchRentalListings(
       createdAt: string;
       providerName: string;
       providerUserId?: number | null;
+      verified?: boolean;
     }>;
   };
 }
@@ -1047,9 +1048,23 @@ export async function fetchProviderListings(token: string) {
       dailyRate?: number | string | null;
       rateUnit?: string | null;
       bookingMode?: "instant" | "request" | string | null;
+      proofStatus?: string | null;
+      proofNote?: string | null;
       createdAt: string;
     }>;
   };
+}
+
+export async function resubmitListingProofs(
+  token: string,
+  listingId: string | number,
+  proofs: { fields: Record<string, string>; files: Record<string, number> }
+) {
+  return fetchWithAuth(`${API_BASE_URL}/v1/provider/listings/${listingId}/proofs`, token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ proofs })
+  }, 90_000);
 }
 
 export async function fetchProviderBookings(token: string) {
@@ -1333,6 +1348,67 @@ export async function deleteProviderListing(token: string, listingId: string | n
   })) as { deleted: boolean; id: number };
 }
 
+export type ListingProofItem = {
+  id: string;
+  label: string;
+  kind: "text" | "date" | "file" | "kyc" | "select" | "textarea";
+  required?: boolean;
+  verify?: "rc" | "dl" | "gstin" | "udyam" | "fssai";
+  accept?: "image" | "image_or_pdf" | "document";
+  options?: string[];
+  group?: string;
+};
+
+export type ListingProofRequirements = {
+  key: string;
+  title: string;
+  privacyNote: string;
+  items: ListingProofItem[];
+  groups: { id: string; label: string; required?: boolean }[];
+};
+
+export async function fetchListingProofRequirements(token: string, category: string, channel: string, title?: string) {
+  const params = new URLSearchParams({ category, channel, title: title || "" });
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/listing-proofs/requirements?${params.toString()}`, token)) as {
+    requirements: ListingProofRequirements;
+  };
+}
+
+export async function verifyListingProof(
+  token: string,
+  payload: { kind: string; idNumber: string; dob?: string; vehicleClass?: string }
+) {
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/listing-proofs/verify`, token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  }, 90_000)) as { verified: Record<string, unknown> };
+}
+
+export async function uploadListingProofFile(
+  token: string,
+  uri: string,
+  filename: string,
+  mime: string,
+  categoryKey: string,
+  proofId: string
+) {
+  const form = new FormData();
+  form.append("categoryKey", categoryKey);
+  form.append("proofId", proofId);
+  if (Platform.OS === "web") {
+    const webResp = await fetch(uri);
+    const blob = await webResp.blob();
+    (form as any).append("file", blob, filename);
+  } else {
+    (form as any).append("file", { uri, name: filename, type: mime } as any);
+  }
+  return (await fetchWithAuth(`${API_BASE_URL}/v1/listing-proofs/files`, token, {
+    method: "POST",
+    body: form
+  }, 90_000)) as { file: { id: number; mimeType: string; filename: string } };
+}
+
 export async function decideProviderBooking(token: string, bookingId: string | number, status: "approved" | "rejected") {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/bookings/${bookingId}`, token, {
     method: "PATCH",
@@ -1355,13 +1431,14 @@ export async function submitProviderListing(
     locationLat?: number;
     locationLng?: number;
     radiusKm?: number;
+    proofs?: { fields: Record<string, string>; files: Record<string, number> };
   }
 ) {
   return (await fetchWithAuth(`${API_BASE_URL}/v1/provider/listings`, token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  })) as {
+  }, 90_000)) as {
     listing: {
       id: number;
       title: string;
@@ -1558,10 +1635,10 @@ function isRejectedSession(error: any) {
   return /jwt|signature|token|issuer|audience|subject|malformed/i.test(String(payload.error || ""));
 }
 
-export async function fetchWithAuth(url: string, token: string | null, init: RequestInit = {}) {
+export async function fetchWithAuth(url: string, token: string | null, init: RequestInit = {}, timeoutMs?: number) {
   const headers: any = { ...(init.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetchWithRetry(url, { ...init, headers });
+  const response = await fetchWithRetry(url, { ...init, headers }, timeoutMs);
   try {
     return await parseJsonOrThrow(response);
   } catch (error) {
